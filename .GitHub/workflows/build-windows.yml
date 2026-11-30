@@ -1,0 +1,122 @@
+
+name: Build ScamMixer Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Setup CMake
+        uses: lukka/get-cmake@latest
+
+      - name: Configure C++ Engine
+        run: >
+          cmake -S . -B build-engine
+          -G "Visual Studio 17 2022"
+          -A x64
+          -DSCAMMIXER_BUILD_TESTS=ON
+
+      - name: Build C++ Engine
+        run: cmake --build build-engine --config Release --parallel
+
+      - name: Run C++ Tests
+        run: ctest --test-dir build-engine -C Release --output-on-failure
+
+      - name: Publish WPF Application
+        run: >
+          dotnet publish gui/ScamMixer.App/ScamMixer.App.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=false
+          -o dist-package/app
+
+      - name: Copy Audio Engine DLL
+        shell: pwsh
+        run: |
+          $dll = "build-engine/bin/Release/ScamMixer.Engine.dll"
+
+          if (!(Test-Path $dll)) {
+            throw "ScamMixer.Engine.dll wurde nicht gefunden: $dll"
+          }
+
+          Copy-Item $dll "dist-package/app/" -Force
+
+      - name: Download Signed Virtual Audio Driver
+        shell: pwsh
+        run: |
+          ./driver/scripts/Fetch-SignedOpenSourceDriver.ps1 `
+            -OutputDir "dist-package/driver"
+
+          $files = Get-ChildItem "dist-package/driver" -Recurse -File
+
+          if ($files.Count -eq 0) {
+            throw "Der virtuelle Audiotreiber wurde nicht heruntergeladen."
+          }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+
+          if (!(Test-Path $iscc)) {
+            throw "Inno Setup Compiler wurde nicht gefunden."
+          }
+
+      - name: Build Windows Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+
+          & $iscc "installer/ScamMixer.iss"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup Build fehlgeschlagen."
+          }
+
+          if (!(Get-ChildItem "dist-installer/*.exe")) {
+            throw "Es wurde kein Installer erstellt."
+          }
+
+      - name: Upload Windows Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScamMixer-Windows-x64
+          path: dist-installer/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Application Files
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScamMixer-Windows-App-Files
+          path: dist-package/app/
+          if-no-files-found: error
+          retention-days: 14
+          
