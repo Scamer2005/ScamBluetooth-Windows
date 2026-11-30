@@ -3,5 +3,6 @@
     <OutputName>ScamBluetooth-1.0.0-x64</OutputName>
     <InstallerPlatform>x64</InstallerPlatform>
     <Cultures>de-DE;en-US</Cultures>
+    <DefineConstants>PublishAppDir=$(PublishAppDir);PublishHostDir=$(PublishHostDir);PublishServiceDir=$(PublishServiceDir);NativeEngineOutDir=$(NativeEngineOutDir);DriverOutDir=$(DriverOutDir)</DefineConstants>
   </PropertyGroup>
 </Project>
