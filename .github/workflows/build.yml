@@ -72,7 +72,7 @@ jobs:
         run: |
           msbuild driver\ScamBluetooth.SysVAD\ScamBluetooth.SysVAD.vcxproj `
             /p:Configuration=$env:CONFIG /p:Platform=x64 `
-            /p:SignMode=Off /m
+            /p:SignMode=Off /p:EnableInf2cat=false /m
           if ($LASTEXITCODE -ne 0) { throw "Treiber-Build fehlgeschlagen" }
 
           $outDir = "driver\ScamBluetooth.SysVAD\x64\$env:CONFIG"
