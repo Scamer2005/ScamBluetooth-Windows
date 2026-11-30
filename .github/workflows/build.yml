@@ -30,6 +30,8 @@ jobs:
         run: Set-Content global.json '{"sdk":{"version":"8.0.100","rollForward":"latestFeature"}}'
 
       - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
 
       # ---------- 1. Native C++20 Audio-Engine ----------
       - name: Native Audio-Engine bauen
