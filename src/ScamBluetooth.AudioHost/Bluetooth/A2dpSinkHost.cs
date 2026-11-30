@@ -175,8 +175,9 @@ public sealed class A2dpSinkHost : IDisposable
                 StateChanged?.Invoke();
             };
 
-            var startResult = await connection.StartAsync();
-            if (startResult == AudioPlaybackConnectionStartResult.Success)
+            await connection.StartAsync();
+            var openResult = await connection.OpenAsync();
+            if (openResult.Status == AudioPlaybackConnectionOpenResultStatus.Success)
             {
                 _connections[info.Id] = connection;
             }
