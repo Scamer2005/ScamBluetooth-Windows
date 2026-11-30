@@ -25,6 +25,10 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      # Auf dem Runner ist auch ein .NET-11-SDK installiert, das WinUI 3 nicht bauen kann -> SDK 8 festnageln
+      - name: global.json (SDK 8 erzwingen)
+        run: Set-Content global.json '{"sdk":{"version":"8.0.100","rollForward":"latestFeature"}}'
+
       - uses: microsoft/setup-msbuild@v2
 
       # ---------- 1. Native C++20 Audio-Engine ----------
@@ -36,10 +40,12 @@ jobs:
       # ---------- 2. .NET: Service, AudioHost, WinUI-3-App ----------
       - name: .NET-Projekte veröffentlichen
         run: |
+          dotnet --version
           $pub = "$env:GITHUB_WORKSPACE\artifacts\publish\$env:CONFIG"
-          dotnet publish src\ScamBluetooth.Service\ScamBluetooth.Service.csproj -c $env:CONFIG -r win-x64 --self-contained true -o "$pub\Service"
-          dotnet publish src\ScamBluetooth.AudioHost\ScamBluetooth.AudioHost.csproj -c $env:CONFIG -r win-x64 --self-contained true -o "$pub\Host"
-          dotnet publish src\ScamBluetooth.App\ScamBluetooth.App.csproj -c $env:CONFIG -r win-x64 --self-contained true -o "$pub\App"
+          foreach ($p in @(@("Service","ScamBluetooth.Service"), @("Host","ScamBluetooth.AudioHost"), @("App","ScamBluetooth.App"))) {
+            dotnet publish "src\$($p[1])\$($p[1]).csproj" -c $env:CONFIG -r win-x64 --self-contained true -o "$pub\$($p[0])"
+            if ($LASTEXITCODE -ne 0) { throw "Publish von $($p[1]) fehlgeschlagen" }
+          }
           Copy-Item "native\ScamBluetooth.AudioEngine\x64\$env:CONFIG\ScamBluetooth.AudioEngine.dll" "$pub\Host\" -Force
 
       # ---------- 3. Treiber (braucht das WDK, ist auf Runnern nicht vorinstalliert) ----------
@@ -112,4 +118,3 @@ jobs:
           files: |
             ScamBluetooth-Windows-binaries.zip
             installer/ScamBluetooth.Installer/bin/**/*.msi
-            
