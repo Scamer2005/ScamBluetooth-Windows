@@ -107,11 +107,12 @@ jobs:
           $ws  = $env:GITHUB_WORKSPACE
           $pub = "$ws\artifacts\publish\$env:CONFIG"
           dotnet build installer\ScamBluetooth.Installer\ScamBluetooth.Installer.wixproj -c $env:CONFIG `
-            -p:PublishAppDir="$pub\App\" `
-            -p:PublishHostDir="$pub\Host\" `
-            -p:PublishServiceDir="$pub\Service\" `
-            -p:NativeEngineOutDir="$ws\native\ScamBluetooth.AudioEngine\x64\$env:CONFIG\" `
-            -p:DriverOutDir="$ws\driver\ScamBluetooth.SysVAD\x64\$env:CONFIG\ScamBluetooth.SysVAD\"
+            -p:PublishAppDir="$pub\App\\" `
+            -p:PublishHostDir="$pub\Host\\" `
+            -p:PublishServiceDir="$pub\Service\\" `
+            -p:NativeEngineOutDir="$ws\native\ScamBluetooth.AudioEngine\x64\$env:CONFIG\\" `
+            -p:DriverOutDir="$ws\driver\ScamBluetooth.SysVAD\x64\$env:CONFIG\ScamBluetooth.SysVAD\\"
+
 
       # ---------- Ausgabe ----------
       - name: Binärdateien als ZIP packen
