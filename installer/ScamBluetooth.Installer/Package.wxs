@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="ScamBluetooth"
            Language="1031"
-           Version="1.0.0.0"
+           Version="1.0"
            Manufacturer="ScamBluetooth Audio Systems"
            UpgradeCode="7B22D1A0-991C-4D44-A123-88C11F000101"
            Scope="perMachine">
@@ -111,8 +111,9 @@
                   Return="ignore" />
 
     <InstallExecuteSequence>
-      <Custom Action="InstallSysVadDriver" Before="InstallFinalize">NOT Installed</Custom>
-      <Custom Action="UninstallSysVadDriver" Before="RemoveFiles">REMOVE="ALL"</Custom>
+      <Custom Action="..." Before="..." Condition="NOT Installed" />
+      <Custom Action="..." Before="..." Condition="REMOVE=&quot;ALL&quot;" />
+
     </InstallExecuteSequence>
 
     <Feature Id="ProductFeature" Title="ScamBluetooth Complete" Level="1">
