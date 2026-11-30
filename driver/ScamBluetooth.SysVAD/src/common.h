@@ -2,6 +2,7 @@
 
 #include <ntddk.h>
 #include <portcls.h>
+#include <stdunk.h>
 #include <ks.h>
 #include <ksmedia.h>
 
