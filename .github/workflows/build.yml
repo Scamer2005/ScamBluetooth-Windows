@@ -72,6 +72,7 @@ jobs:
         run: >
           msbuild driver\ScamBluetooth.SysVAD\ScamBluetooth.SysVAD.vcxproj
           /p:Configuration=$env:CONFIG /p:Platform=x64 /m
+          /p:FileDigestAlgorithm=SHA256 /m
 
       # ---------- 4. MSI (nur wenn der Treiber gebaut wurde, da die MSI ihn enthält) ----------
       - name: MSI-Installer bauen (WiX v4)
