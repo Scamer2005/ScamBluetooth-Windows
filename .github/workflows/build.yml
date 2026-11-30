@@ -40,12 +40,16 @@ jobs:
       # ---------- 2. .NET: Service, AudioHost, WinUI-3-App ----------
       - name: .NET-Projekte veröffentlichen
         run: |
-          dotnet --version
           $pub = "$env:GITHUB_WORKSPACE\artifacts\publish\$env:CONFIG"
-          foreach ($p in @(@("Service","ScamBluetooth.Service"), @("Host","ScamBluetooth.AudioHost"), @("App","ScamBluetooth.App"))) {
+          foreach ($p in @(@("Service","ScamBluetooth.Service"), @("Host","ScamBluetooth.AudioHost"))) {
             dotnet publish "src\$($p[1])\$($p[1]).csproj" -c $env:CONFIG -r win-x64 --self-contained true -o "$pub\$($p[0])"
             if ($LASTEXITCODE -ne 0) { throw "Publish von $($p[1]) fehlgeschlagen" }
           }
+          # WinUI 3 braucht die MSBuild-Tasks aus Visual Studio -> msbuild statt dotnet publish
+          msbuild src\ScamBluetooth.App\ScamBluetooth.App.csproj /restore /t:Publish `
+            /p:Configuration=$env:CONFIG /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true `
+            /p:PublishDir="$pub\App\" /m
+          if ($LASTEXITCODE -ne 0) { throw "Publish von ScamBluetooth.App fehlgeschlagen" }
           Copy-Item "native\ScamBluetooth.AudioEngine\x64\$env:CONFIG\ScamBluetooth.AudioEngine.dll" "$pub\Host\" -Force
 
       # ---------- 3. Treiber (braucht das WDK, ist auf Runnern nicht vorinstalliert) ----------
