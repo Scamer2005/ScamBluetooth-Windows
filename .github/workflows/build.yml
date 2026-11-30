@@ -80,12 +80,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
           Copy-Item "$outDir\ScamBluetooth.SysVAD.sys", "$outDir\ScamBluetooth.SysVAD.inf" $pkgDir -Force
 
-          $kitBin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x64"
-          & "$kitBin\inf2cat.exe" /driver:"$pkgDir" /os:10_VB_X64 /verbose
+          $inf2cat = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter inf2cat.exe | Select-Object -First 1 -ExpandProperty FullName
+          & $inf2cat /driver:"$pkgDir" /os:10_VB_X64 /verbose
           if ($LASTEXITCODE -ne 0) { throw "Inf2Cat fehlgeschlagen" }
 
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64" -Filter signtool.exe | Select-Object -Last 1 -ExpandProperty FullName
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=ScamBluetooth Test" -CertStoreLocation "Cert:\CurrentUser\My"
-          & "$kitBin\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint "$pkgDir\ScamBluetooth.SysVAD.sys" "$pkgDir\scambluetooth.sysvad.cat"
+          & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint "$pkgDir\ScamBluetooth.SysVAD.sys" "$pkgDir\scambluetooth.sysvad.cat"
           if ($LASTEXITCODE -ne 0) { throw "SignTool fehlgeschlagen" }
 
 
