@@ -1,0 +1,115 @@
+name: Build Windows (App, Service, Treiber, MSI)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # nötig für das GitHub-Release bei Tags
+
+env:
+  CONFIG: Release
+
+jobs:
+  build:
+    runs-on: windows-2022 # VS 2022 + Windows SDK 22621 (passend zum Projekt)
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - uses: microsoft/setup-msbuild@v2
+
+      # ---------- 1. Native C++20 Audio-Engine ----------
+      - name: Native Audio-Engine bauen
+        run: >
+          msbuild native\ScamBluetooth.AudioEngine\ScamBluetooth.AudioEngine.vcxproj
+          /p:Configuration=$env:CONFIG /p:Platform=x64 /m
+
+      # ---------- 2. .NET: Service, AudioHost, WinUI-3-App ----------
+      - name: .NET-Projekte veröffentlichen
+        run: |
+          $pub = "$env:GITHUB_WORKSPACE\artifacts\publish\$env:CONFIG"
+          dotnet publish src\ScamBluetooth.Service\ScamBluetooth.Service.csproj -c $env:CONFIG -r win-x64 --self-contained true -o "$pub\Service"
+          dotnet publish src\ScamBluetooth.AudioHost\ScamBluetooth.AudioHost.csproj -c $env:CONFIG -r win-x64 --self-contained true -o "$pub\Host"
+          dotnet publish src\ScamBluetooth.App\ScamBluetooth.App.csproj -c $env:CONFIG -r win-x64 --self-contained true -o "$pub\App"
+          Copy-Item "native\ScamBluetooth.AudioEngine\x64\$env:CONFIG\ScamBluetooth.AudioEngine.dll" "$pub\Host\" -Force
+
+      # ---------- 3. Treiber (braucht das WDK, ist auf Runnern nicht vorinstalliert) ----------
+      - name: WDK installieren
+        id: wdk
+        continue-on-error: true
+        run: |
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2196230" -OutFile wdksetup.exe
+          Start-Process .\wdksetup.exe -ArgumentList "/quiet /norestart" -Wait
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vsix = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Vsix\VS2022" -Recurse -Filter WDK.vsix | Select-Object -First 1
+          Start-Process "$vs\Common7\IDE\VSIXInstaller.exe" -ArgumentList "/quiet /admin `"$($vsix.FullName)`"" -Wait
+
+      - name: Virtuellen Audiotreiber bauen
+        id: driver
+        if: steps.wdk.outcome == 'success'
+        continue-on-error: true
+        run: >
+          msbuild driver\ScamBluetooth.SysVAD\ScamBluetooth.SysVAD.vcxproj
+          /p:Configuration=$env:CONFIG /p:Platform=x64 /m
+
+      # ---------- 4. MSI (nur wenn der Treiber gebaut wurde, da die MSI ihn enthält) ----------
+      - name: MSI-Installer bauen (WiX v4)
+        id: msi
+        if: steps.driver.outcome == 'success'
+        run: |
+          $ws  = $env:GITHUB_WORKSPACE
+          $pub = "$ws\artifacts\publish\$env:CONFIG"
+          dotnet build installer\ScamBluetooth.Installer\ScamBluetooth.Installer.wixproj -c $env:CONFIG `
+            -p:PublishAppDir="$pub\App\" `
+            -p:PublishHostDir="$pub\Host\" `
+            -p:PublishServiceDir="$pub\Service\" `
+            -p:NativeEngineOutDir="$ws\native\ScamBluetooth.AudioEngine\x64\$env:CONFIG\" `
+            -p:DriverOutDir="$ws\driver\ScamBluetooth.SysVAD\x64\$env:CONFIG\ScamBluetooth.SysVAD\"
+
+      # ---------- Ausgabe ----------
+      - name: Binärdateien als ZIP packen
+        run: Compress-Archive -Path artifacts\publish\$env:CONFIG\* -DestinationPath ScamBluetooth-Windows-binaries.zip
+
+      - name: ZIP hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScamBluetooth-Windows-binaries
+          path: ScamBluetooth-Windows-binaries.zip
+
+      - name: MSI hochladen
+        if: steps.msi.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScamBluetooth-MSI
+          path: installer/ScamBluetooth.Installer/bin/**/*.msi
+          if-no-files-found: error
+
+      - name: Treiber-Paket hochladen
+        if: steps.driver.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScamBluetooth-SysVAD-driver
+          path: driver/ScamBluetooth.SysVAD/x64/${{ env.CONFIG }}/**
+          if-no-files-found: warn
+
+      - name: Hinweis bei fehlgeschlagenem Treiber
+        if: steps.driver.outcome != 'success'
+        run: Write-Host "::warning::Treiber-Build übersprungen/fehlgeschlagen (WDK). Es gibt nur die ZIP, keine MSI."
+
+      - name: GitHub-Release erstellen (nur bei Tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ScamBluetooth-Windows-binaries.zip
+            installer/ScamBluetooth.Installer/bin/**/*.msi
+            
