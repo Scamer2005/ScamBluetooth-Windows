@@ -56,6 +56,24 @@ public:
         return STATUS_SUCCESS;
     }
 
+    STDMETHODIMP_(NTSTATUS) DataRangeIntersection(
+        _In_        ULONG           PinId,
+        _In_        PKSDATARANGE    DataRange,
+        _In_        PKSDATARANGE    MatchingDataRange,
+        _In_        ULONG           OutputBufferLength,
+        _Out_writes_bytes_to_opt_(OutputBufferLength, *ResultantFormatLength)
+                    PVOID           ResultantFormat,
+        _Out_       PULONG          ResultantFormatLength
+    ) override {
+        UNREFERENCED_PARAMETER(PinId);
+        UNREFERENCED_PARAMETER(DataRange);
+        UNREFERENCED_PARAMETER(MatchingDataRange);
+        UNREFERENCED_PARAMETER(OutputBufferLength);
+        UNREFERENCED_PARAMETER(ResultantFormat);
+        UNREFERENCED_PARAMETER(ResultantFormatLength);
+        return STATUS_NOT_IMPLEMENTED;
+    }
+
 private:
     SCAM_VIRTUAL_ENDPOINT_ROLE role_;
 };
