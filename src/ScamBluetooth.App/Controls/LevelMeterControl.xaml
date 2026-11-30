@@ -1,0 +1,77 @@
+<UserControl
+    x:Class="ScamBluetooth.App.Controls.LevelMeterControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid RowSpacing="6">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0">
+            <TextBlock x:Name="TitleText"
+                       Text="PEGEL"
+                       FontSize="11"
+                       FontWeight="SemiBold"
+                       Foreground="{StaticResource ScamTextSecondaryBrush}" />
+            <TextBlock x:Name="DbText"
+                       Text="-∞ dBFS"
+                       HorizontalAlignment="Right"
+                       FontFamily="{StaticResource ScamMonoFont}"
+                       FontSize="11"
+                       Foreground="{StaticResource ScamTextSecondaryBrush}" />
+        </Grid>
+
+        <!-- Left Channel -->
+        <Grid Grid.Row="1" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="L"
+                       FontFamily="{StaticResource ScamMonoFont}"
+                       FontSize="11"
+                       Foreground="{StaticResource ScamTextMutedBrush}"
+                       VerticalAlignment="Center" />
+            <Border Grid.Column="1"
+                    Height="8"
+                    CornerRadius="4"
+                    Background="{StaticResource ScamBgAnthraciteBrush}"
+                    BorderBrush="{StaticResource ScamBorderHairlineBrush}"
+                    BorderThickness="1">
+                <Border x:Name="LeftBar"
+                        HorizontalAlignment="Left"
+                        Width="0"
+                        CornerRadius="3"
+                        Background="{StaticResource ScamAccentBlueHoverBrush}" />
+            </Border>
+        </Grid>
+
+        <!-- Right Channel -->
+        <Grid Grid.Row="2" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="R"
+                       FontFamily="{StaticResource ScamMonoFont}"
+                       FontSize="11"
+                       Foreground="{StaticResource ScamTextMutedBrush}"
+                       VerticalAlignment="Center" />
+            <Border Grid.Column="1"
+                    Height="8"
+                    CornerRadius="4"
+                    Background="{StaticResource ScamBgAnthraciteBrush}"
+                    BorderBrush="{StaticResource ScamBorderHairlineBrush}"
+                    BorderThickness="1">
+                <Border x:Name="RightBar"
+                        HorizontalAlignment="Left"
+                        Width="0"
+                        CornerRadius="3"
+                        Background="{StaticResource ScamAccentBlueHoverBrush}" />
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

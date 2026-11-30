@@ -1,0 +1,124 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="ScamBluetooth"
+           Language="1031"
+           Version="1.0.0.0"
+           Manufacturer="ScamBluetooth Audio Systems"
+           UpgradeCode="7B22D1A0-991C-4D44-A123-88C11F000101"
+           Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="Eine neuere Version von ScamBluetooth ist bereits installiert." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="ScamBluetooth">
+        <Directory Id="DriverFolder" Name="Drivers" />
+        <Directory Id="ServiceFolder" Name="Service" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="ScamBluetooth" />
+    </StandardDirectory>
+
+    <!-- Core Desktop App, AudioHost & Native C++ Audio Engine -->
+    <ComponentGroup Id="AppComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainAppExe" Guid="7B22D1A0-991C-4D44-A123-88C11F000201">
+        <File Id="ScamBluetoothAppExe" Source="$(var.PublishAppDir)ScamBluetooth.App.exe" KeyPath="yes" />
+        <Shortcut Id="StartMenuShortcut"
+                  Directory="ApplicationProgramsFolder"
+                  Name="ScamBluetooth"
+                  Description="Bluetooth-Audio-Redirector &amp; Virtual Audio Bridge"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Advertise="yes" />
+      </Component>
+
+      <Component Id="AudioHostExe" Guid="7B22D1A0-991C-4D44-A123-88C11F000202">
+        <File Id="ScamBluetoothAudioHostExe" Source="$(var.PublishHostDir)ScamBluetooth.AudioHost.exe" KeyPath="yes" />
+        <RegistryValue Root="HKLM"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                       Name="ScamBluetooth.AudioHost"
+                       Type="string"
+                       Value="&quot;[INSTALLFOLDER]ScamBluetooth.AudioHost.exe&quot; --background" />
+      </Component>
+
+      <Component Id="NativeAudioEngineDll" Guid="7B22D1A0-991C-4D44-A123-88C11F000203">
+        <File Id="ScamBluetoothAudioEngineDll" Source="$(var.NativeEngineOutDir)ScamBluetooth.AudioEngine.dll" KeyPath="yes" />
+      </Component>
+
+      <Component Id="CoreLibDll" Guid="7B22D1A0-991C-4D44-A123-88C11F000204">
+        <File Id="ScamBluetoothCoreDll" Source="$(var.PublishAppDir)ScamBluetooth.Core.dll" KeyPath="yes" />
+      </Component>
+
+      <Component Id="CleanProgramsFolder" Guid="7B22D1A0-991C-4D44-A123-88C11F000205">
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\ScamBluetooth" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Windows Service (Session 0) -->
+    <ComponentGroup Id="ServiceComponents" Directory="ServiceFolder">
+      <Component Id="WindowsServiceExe" Guid="7B22D1A0-991C-4D44-A123-88C11F000301">
+        <File Id="ScamBluetoothServiceExe" Source="$(var.PublishServiceDir)ScamBluetooth.Service.exe" KeyPath="yes" />
+        <ServiceInstall Id="ScamBluetoothServiceInstall"
+                        Name="ScamBluetoothService"
+                        DisplayName="ScamBluetooth System Service"
+                        Description="Überwacht den virtuellen WDM/KS-Audiotreiber und die Bluetooth-Audio-Subsysteme."
+                        Type="ownProcess"
+                        Start="auto"
+                        ErrorControl="normal"
+                        Account="LocalSystem" />
+        <ServiceControl Id="ScamBluetoothServiceControl"
+                        Name="ScamBluetoothService"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Virtual WDM/KS Audio Driver Package -->
+    <ComponentGroup Id="DriverComponents" Directory="DriverFolder">
+      <Component Id="SysVadInf" Guid="7B22D1A0-991C-4D44-A123-88C11F000401">
+        <File Id="ScamSysVadInf" Source="$(var.DriverOutDir)ScamBluetooth.SysVAD.inf" KeyPath="yes" />
+      </Component>
+      <Component Id="SysVadSys" Guid="7B22D1A0-991C-4D44-A123-88C11F000402">
+        <File Id="ScamSysVadSys" Source="$(var.DriverOutDir)ScamBluetooth.SysVAD.sys" KeyPath="yes" />
+      </Component>
+      <Component Id="SysVadCat" Guid="7B22D1A0-991C-4D44-A123-88C11F000403">
+        <File Id="ScamSysVadCat" Source="$(var.DriverOutDir)ScamBluetooth.SysVAD.cat" KeyPath="yes" />
+      </Component>
+      <Component Id="DriverUninstallScript" Guid="7B22D1A0-991C-4D44-A123-88C11F000404">
+        <File Id="UninstallDriverPs1" Source="Uninstall-ScamDriver.ps1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Elevated PnPUtil Custom Actions for Driver Install & Clean Uninstall -->
+    <Property Id="PNPUTIL" Value="pnputil.exe" />
+    <Property Id="POWERSHELL" Value="powershell.exe" />
+
+    <CustomAction Id="InstallSysVadDriver"
+                  Property="PNPUTIL"
+                  ExeCommand="/add-driver &quot;[DriverFolder]ScamBluetooth.SysVAD.inf&quot; /install"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="UninstallSysVadDriver"
+                  Property="POWERSHELL"
+                  ExeCommand="-NoProfile -ExecutionPolicy Bypass -File &quot;[DriverFolder]Uninstall-ScamDriver.ps1&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="InstallSysVadDriver" Before="InstallFinalize">NOT Installed</Custom>
+      <Custom Action="UninstallSysVadDriver" Before="RemoveFiles">REMOVE="ALL"</Custom>
+    </InstallExecuteSequence>
+
+    <Feature Id="ProductFeature" Title="ScamBluetooth Complete" Level="1">
+      <ComponentGroupRef Id="AppComponents" />
+      <ComponentGroupRef Id="ServiceComponents" />
+      <ComponentGroupRef Id="DriverComponents" />
+    </Feature>
+  </Package>
+</Wix>

@@ -1,0 +1,6 @@
+{
+  "name": "ScamBluetooth",
+  "description": "Native Windows Bluetooth-Audio-Redirector, virtueller WDM/KS-Audiotreiber (ScamBluetooth Input/Output) und A2DP-Sink-Bridge (WinUI 3 + C++20 WASAPI-Engine).",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

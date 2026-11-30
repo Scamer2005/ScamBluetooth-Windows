@@ -1,0 +1,95 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Electric Blue Premium Dark Palette -->
+    <Color x:Key="ScamBgAnthraciteColor">#0B0E14</Color>
+    <Color x:Key="ScamSurfaceGraphiteColor">#131822</Color>
+    <Color x:Key="ScamSurfaceElevatedColor">#1A2130</Color>
+    <Color x:Key="ScamSurfaceControlColor">#20293B</Color>
+    <Color x:Key="ScamBorderHairlineColor">#263042</Color>
+
+    <Color x:Key="ScamAccentBlueColor">#2563EB</Color>
+    <Color x:Key="ScamAccentBlueHoverColor">#3B82F6</Color>
+    <Color x:Key="ScamAccentBlueMutedColor">#162646</Color>
+
+    <Color x:Key="ScamStatusGreenColor">#22C55E</Color>
+    <Color x:Key="ScamStatusRedColor">#EF4444</Color>
+    <Color x:Key="ScamStatusAmberColor">#F59E0B</Color>
+    <Color x:Key="ScamStatusMutedColor">#64748B</Color>
+
+    <Color x:Key="ScamTextPrimaryColor">#F1F5F9</Color>
+    <Color x:Key="ScamTextSecondaryColor">#94A3B8</Color>
+    <Color x:Key="ScamTextMutedColor">#64748B</Color>
+
+    <SolidColorBrush x:Key="ScamBgAnthraciteBrush" Color="{StaticResource ScamBgAnthraciteColor}" />
+    <SolidColorBrush x:Key="ScamSurfaceGraphiteBrush" Color="{StaticResource ScamSurfaceGraphiteColor}" />
+    <SolidColorBrush x:Key="ScamSurfaceElevatedBrush" Color="{StaticResource ScamSurfaceElevatedColor}" />
+    <SolidColorBrush x:Key="ScamSurfaceControlBrush" Color="{StaticResource ScamSurfaceControlColor}" />
+    <SolidColorBrush x:Key="ScamBorderHairlineBrush" Color="{StaticResource ScamBorderHairlineColor}" />
+
+    <SolidColorBrush x:Key="ScamAccentBlueBrush" Color="{StaticResource ScamAccentBlueColor}" />
+    <SolidColorBrush x:Key="ScamAccentBlueHoverBrush" Color="{StaticResource ScamAccentBlueHoverColor}" />
+    <SolidColorBrush x:Key="ScamAccentBlueMutedBrush" Color="{StaticResource ScamAccentBlueMutedColor}" />
+
+    <SolidColorBrush x:Key="ScamStatusGreenBrush" Color="{StaticResource ScamStatusGreenColor}" />
+    <SolidColorBrush x:Key="ScamStatusRedBrush" Color="{StaticResource ScamStatusRedColor}" />
+    <SolidColorBrush x:Key="ScamStatusAmberBrush" Color="{StaticResource ScamStatusAmberColor}" />
+    <SolidColorBrush x:Key="ScamStatusMutedBrush" Color="{StaticResource ScamStatusMutedColor}" />
+
+    <SolidColorBrush x:Key="ScamTextPrimaryBrush" Color="{StaticResource ScamTextPrimaryColor}" />
+    <SolidColorBrush x:Key="ScamTextSecondaryBrush" Color="{StaticResource ScamTextSecondaryColor}" />
+    <SolidColorBrush x:Key="ScamTextMutedBrush" Color="{StaticResource ScamTextMutedColor}" />
+
+    <FontFamily x:Key="ScamMonoFont">Cascadia Mono, Consolas, Courier New</FontFamily>
+
+    <Style x:Key="ScamCardBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource ScamSurfaceGraphiteBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource ScamBorderHairlineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="18" />
+    </Style>
+
+    <Style x:Key="ScamSubCardBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource ScamSurfaceElevatedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource ScamBorderHairlineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="14" />
+    </Style>
+
+    <Style x:Key="ScamPrimaryButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="{StaticResource ScamAccentBlueBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource ScamTextPrimaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource ScamAccentBlueHoverBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="18,10" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <Style x:Key="ScamDangerButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="#3B1519" />
+        <Setter Property="Foreground" Value="#FCA5A5" />
+        <Setter Property="BorderBrush" Value="{StaticResource ScamStatusRedBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="18,10" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <Style x:Key="ScamSectionTitleStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource ScamTextSecondaryBrush}" />
+        <Setter Property="CharacterSpacing" Value="40" />
+    </Style>
+
+    <Style x:Key="ScamTelemetryValueStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource ScamMonoFont}" />
+        <Setter Property="FontSize" Value="18" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource ScamTextPrimaryBrush}" />
+    </Style>
+</ResourceDictionary>

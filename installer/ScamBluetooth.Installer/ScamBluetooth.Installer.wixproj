@@ -1,0 +1,7 @@
+<Project Sdk="WixToolset.Sdk/4.0.5">
+  <PropertyGroup>
+    <OutputName>ScamBluetooth-1.0.0-x64</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <Cultures>de-DE;en-US</Cultures>
+  </PropertyGroup>
+</Project>

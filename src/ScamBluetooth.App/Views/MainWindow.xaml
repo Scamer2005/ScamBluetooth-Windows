@@ -1,0 +1,425 @@
+<Window
+    x:Class="ScamBluetooth.App.Views.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:ScamBluetooth.App.Controls"
+    xmlns:models="using:ScamBluetooth.Core.Models"
+    Title="ScamBluetooth — Audio Bridge &amp; Bluetooth Redirector">
+
+    <Grid Background="{StaticResource ScamBgAnthraciteBrush}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="232" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Sidebar Navigation -->
+        <Border Grid.Column="0"
+                Background="{StaticResource ScamSurfaceGraphiteBrush}"
+                BorderBrush="{StaticResource ScamBorderHairlineBrush}"
+                BorderThickness="0,0,1,0"
+                Padding="16,24">
+            <Grid RowSpacing="16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Brand Header -->
+                <StackPanel Spacing="4" Padding="6,0,6,12">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Border Width="30" Height="30" CornerRadius="7" Background="{StaticResource ScamAccentBlueBrush}">
+                            <FontIcon Glyph="&#xE702;" FontSize="15" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="ScamBluetooth"
+                                   FontSize="18"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource ScamTextPrimaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Text="NATIVE AUDIO ENGINE · WDM/KS"
+                               FontSize="10"
+                               FontWeight="SemiBold"
+                               CharacterSpacing="60"
+                               Foreground="{StaticResource ScamTextMutedBrush}"
+                               Margin="40,0,0,0" />
+                </StackPanel>
+
+                <!-- Navigation Buttons -->
+                <StackPanel Grid.Row="1" Spacing="6">
+                    <Button x:Name="NavDashboardBtn"
+                            Click="OnNavClick"
+                            Tag="Dashboard"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Padding="12,10"
+                            CornerRadius="7"
+                            Background="{StaticResource ScamAccentBlueMutedBrush}"
+                            BorderBrush="{StaticResource ScamAccentBlueBrush}"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE80F;" FontSize="15" Foreground="{StaticResource ScamAccentBlueHoverBrush}" />
+                            <TextBlock Text="Dashboard" FontWeight="SemiBold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavDevicesBtn"
+                            Click="OnNavClick"
+                            Tag="Devices"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Padding="12,10"
+                            CornerRadius="7"
+                            Background="Transparent"
+                            BorderThickness="0">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE702;" FontSize="15" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                            <TextBlock Text="Bluetooth-Geräte" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavVirtualBtn"
+                            Click="OnNavClick"
+                            Tag="Virtual"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Padding="12,10"
+                            CornerRadius="7"
+                            Background="Transparent"
+                            BorderThickness="0">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE7F6;" FontSize="15" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                            <TextBlock Text="Virtuelle Schnittstellen" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavSettingsBtn"
+                            Click="OnNavClick"
+                            Tag="Settings"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Padding="12,10"
+                            CornerRadius="7"
+                            Background="Transparent"
+                            BorderThickness="0">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE713;" FontSize="15" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                            <TextBlock Text="Einstellungen" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <!-- Persistent Background Service Card -->
+                <Border Grid.Row="2" Style="{StaticResource ScamSubCardBorderStyle}">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="HINTERGRUND-ARCHITEKTUR" FontSize="10" FontWeight="SemiBold" CharacterSpacing="50" Foreground="{StaticResource ScamTextMutedBrush}" />
+                        <TextBlock Text="{x:Bind ViewModel.ServiceStatusText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                        <TextBlock Text="{x:Bind ViewModel.AudioHostStatusText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Main Content Area -->
+        <ScrollViewer Grid.Column="1" Padding="26,22">
+            <StackPanel Spacing="18" MaxWidth="1160">
+
+                <!-- Error / Notification Banner -->
+                <Border Visibility="{x:Bind ViewModel.HasAlert, Mode=OneWay}"
+                        Background="#2B1418"
+                        BorderBrush="{StaticResource ScamStatusRedBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="14,10">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE783;" Foreground="{StaticResource ScamStatusRedBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{x:Bind ViewModel.AlertMessage, Mode=OneWay}"
+                                   Foreground="#FECACA"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+
+                <!-- ==================== VIEW 1: DASHBOARD ==================== -->
+                <StackPanel Visibility="{x:Bind ViewModel.IsDashboardVisible, Mode=OneWay}" Spacing="18">
+
+                    <!-- Header + Primary Start/Stop -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Audio-Routing &amp; Status" FontSize="24" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                            <TextBlock Text="{x:Bind ViewModel.ActiveModeDescription, Mode=OneWay}" FontSize="13" Foreground="{StaticResource ScamTextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <Button Click="OnRefreshDevicesClick" Content="Geräte aktualisieren" CornerRadius="6" Padding="14,10" Background="{StaticResource ScamSurfaceElevatedBrush}" BorderBrush="{StaticResource ScamBorderHairlineBrush}" />
+                            <Button Click="OnToggleStreamClick"
+                                    Content="{x:Bind ViewModel.StreamActionLabel, Mode=OneWay}"
+                                    Style="{StaticResource ScamPrimaryButtonStyle}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Three Operating Modes -->
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button Grid.Column="0" Click="OnModeSelectClick" Tag="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0" Background="Transparent" BorderThickness="0">
+                            <Border x:Name="ModeCard0" Style="{StaticResource ScamCardBorderStyle}" Padding="16">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="MODUS 1" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource ScamAccentBlueHoverBrush}" />
+                                    <TextBlock Text="Bluetooth → Physisch" FontSize="16" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                    <TextBlock Text="BT-Quelle / ScamBluetooth Speaker auf lokale Lautsprecher oder Kopfhörer" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                                </StackPanel>
+                            </Border>
+                        </Button>
+
+                        <Button Grid.Column="1" Click="OnModeSelectClick" Tag="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0" Background="Transparent" BorderThickness="0">
+                            <Border x:Name="ModeCard1" Style="{StaticResource ScamCardBorderStyle}" Padding="16">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="MODUS 2" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource ScamAccentBlueHoverBrush}" />
+                                    <TextBlock Text="Bluetooth → Bluetooth" FontSize="16" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                    <TextBlock Text="Eingehendes BT-Audio an ein zweites verbundenes Bluetooth-Gerät weiterleiten" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                                </StackPanel>
+                            </Border>
+                        </Button>
+
+                        <Button Grid.Column="2" Click="OnModeSelectClick" Tag="2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0" Background="Transparent" BorderThickness="0">
+                            <Border x:Name="ModeCard2" Style="{StaticResource ScamCardBorderStyle}" Padding="16">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="MODUS 3" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource ScamAccentBlueHoverBrush}" />
+                                    <TextBlock Text="Physisch → Bluetooth" FontSize="16" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                    <TextBlock Text="Physisches Mikrofon oder ScamBluetooth Input an Bluetooth-Ausgang senden" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                                </StackPanel>
+                            </Border>
+                        </Button>
+                    </Grid>
+
+                    <!-- Input -> Engine Telemetry -> Output Matrix -->
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="320" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- INPUT CARD -->
+                        <Border Grid.Column="0" Style="{StaticResource ScamCardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="EINGANG (INPUT)" Style="{StaticResource ScamSectionTitleStyle}" />
+                                <ComboBox ItemsSource="{x:Bind ViewModel.AvailableInputs, Mode=OneWay}"
+                                          SelectedItem="{x:Bind ViewModel.SelectedInput, Mode=TwoWay}"
+                                          DisplayMemberPath="FriendlyName"
+                                          HorizontalAlignment="Stretch"
+                                          PlaceholderText="Kompatiblen Input wählen..." />
+                                <controls:LevelMeterControl x:Name="InputMeter" Label="INPUT PEGEL" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- ENGINE TELEMETRY CARD -->
+                        <Border Grid.Column="1" Style="{StaticResource ScamCardBorderStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="AUDIO-ENGINE &amp; LATENZ" Style="{StaticResource ScamSectionTitleStyle}" />
+                                <TextBlock Text="{x:Bind ViewModel.StreamStateLabel, Mode=OneWay}"
+                                           FontSize="14"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource ScamStatusGreenBrush}"
+                                           TextWrapping="Wrap" />
+                                <Border Style="{StaticResource ScamSubCardBorderStyle}" Padding="10">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="{x:Bind ViewModel.MeasuredLatencyText, Mode=OneWay}" FontFamily="{StaticResource ScamMonoFont}" FontSize="12" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                        <TextBlock Text="{x:Bind ViewModel.EstimatedBtLatencyText, Mode=OneWay}" FontFamily="{StaticResource ScamMonoFont}" FontSize="12" Foreground="{StaticResource ScamStatusAmberBrush}" />
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="{x:Bind ViewModel.AudioFormatSummary, Mode=OneWay}" FontFamily="{StaticResource ScamMonoFont}" FontSize="11" Foreground="{StaticResource ScamTextSecondaryBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="{x:Bind ViewModel.XrunSummary, Mode=OneWay}" FontFamily="{StaticResource ScamMonoFont}" FontSize="11" Foreground="{StaticResource ScamTextMutedBrush}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- OUTPUT CARD -->
+                        <Border Grid.Column="2" Style="{StaticResource ScamCardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="AUSGANG (OUTPUT)" Style="{StaticResource ScamSectionTitleStyle}" />
+                                <ComboBox ItemsSource="{x:Bind ViewModel.AvailableOutputs, Mode=OneWay}"
+                                          SelectedItem="{x:Bind ViewModel.SelectedOutput, Mode=TwoWay}"
+                                          DisplayMemberPath="FriendlyName"
+                                          HorizontalAlignment="Stretch"
+                                          PlaceholderText="Kompatiblen Output wählen..." />
+                                <controls:LevelMeterControl x:Name="OutputMeter" Label="OUTPUT PEGEL" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- Virtual Bluetooth Identities & Virtual Interfaces Summary -->
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- ScamBluetooth Speaker (A2DP Sink) -->
+                        <Border Grid.Column="0" Style="{StaticResource ScamCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <Grid>
+                                    <TextBlock Text="ScamBluetooth Speaker" FontSize="15" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" VerticalAlignment="Center" />
+                                    <ToggleSwitch HorizontalAlignment="Right"
+                                                  IsOn="{x:Bind ViewModel.VirtualSpeakerEnabled, Mode=OneWay}"
+                                                  Toggled="OnVirtualSpeakerToggled"
+                                                  OnContent="Aktiv"
+                                                  OffContent="Aus" />
+                                </Grid>
+                                <TextBlock Text="A2DP Sink · Externes Smartphone/Gerät streamt an diesen PC" FontSize="12" Foreground="{StaticResource ScamTextSecondaryBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="{x:Bind ViewModel.VirtualSpeakerStatusText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource ScamAccentBlueHoverBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- ScamBluetooth Microphone (Transparent HFP Limit) -->
+                        <Border Grid.Column="1" Style="{StaticResource ScamCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="ScamBluetooth Microphone" FontSize="15" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                    <Border Background="#2D2312" BorderBrush="{StaticResource ScamStatusAmberBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2">
+                                        <TextBlock Text="OS-LIMIT" FontSize="10" FontWeight="Bold" Foreground="{StaticResource ScamStatusAmberBrush}" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="{x:Bind ViewModel.VirtualMicStatusText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource ScamStatusAmberBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="{x:Bind ViewModel.VirtualMicReasonText, Mode=OneWay}" FontSize="11" Foreground="{StaticResource ScamTextSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Virtual WDM/KS Interfaces -->
+                        <Border Grid.Column="2" Style="{StaticResource ScamCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Virtuelle WDM/KS-Schnittstellen" FontSize="15" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.DriverStatusText, Mode=OneWay}" FontSize="12" Foreground="{StaticResource ScamTextSecondaryBrush}" TextWrapping="Wrap" />
+                                <StackPanel Spacing="4">
+                                    <TextBlock FontSize="12" Foreground="{StaticResource ScamTextPrimaryBrush}">
+                                        <Run Text="ScamBluetooth Input: " FontWeight="SemiBold" />
+                                        <Run Text="{x:Bind ViewModel.ScamInputStatus, Mode=OneWay}" />
+                                    </TextBlock>
+                                    <TextBlock FontSize="12" Foreground="{StaticResource ScamTextPrimaryBrush}">
+                                        <Run Text="ScamBluetooth Output: " FontWeight="SemiBold" />
+                                        <Run Text="{x:Bind ViewModel.ScamOutputStatus, Mode=OneWay}" />
+                                    </TextBlock>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+
+                <!-- ==================== VIEW 2: BLUETOOTH DEVICES ==================== -->
+                <StackPanel Visibility="{x:Bind ViewModel.IsDevicesVisible, Mode=OneWay}" Spacing="16">
+                    <Grid>
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Erkannte Bluetooth-Audiogeräte" FontSize="24" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                            <TextBlock Text="Externe Bluetooth-Quellen und -Ausgänge (eigene virtuelle Identitäten sind automatisch herausgefiltert)." FontSize="13" Foreground="{StaticResource ScamTextSecondaryBrush}" />
+                        </StackPanel>
+                        <Button HorizontalAlignment="Right" Click="OnRefreshDevicesClick" Content="Bluetooth neu scannen" Style="{StaticResource ScamPrimaryButtonStyle}" />
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.ExternalBluetoothDevices, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="models:BluetoothDeviceInfo">
+                                <Border Style="{StaticResource ScamCardBorderStyle}" Margin="0,0,0,10" Padding="14">
+                                    <Grid ColumnSpacing="14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="{x:Bind Name}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                            <TextBlock FontFamily="{StaticResource ScamMonoFont}" FontSize="12" Foreground="{StaticResource ScamTextSecondaryBrush}">
+                                                <Run Text="{x:Bind BluetoothAddress}" />
+                                                <Run Text="  ·  " />
+                                                <Run Text="{x:Bind ProfileSummary}" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                            <TextBlock Text="Verbunden" Visibility="{x:Bind IsConnected}" Foreground="{StaticResource ScamStatusGreenBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <Button Click="OnConnectA2dpClick" Tag="{x:Bind DeviceId}" Content="Mit Speaker koppeln" CornerRadius="6" Padding="12,8" Background="{StaticResource ScamSurfaceElevatedBrush}" BorderBrush="{StaticResource ScamBorderHairlineBrush}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <!-- ==================== VIEW 3: VIRTUAL INTERFACES ==================== -->
+                <StackPanel Visibility="{x:Bind ViewModel.IsVirtualVisible, Mode=OneWay}" Spacing="16">
+                    <TextBlock Text="Virtuelle Audiogeräte &amp; SysVAD-Treiber" FontSize="24" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+
+                    <Border Style="{StaticResource ScamCardBorderStyle}">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="ScamBluetooth.SysVAD (WDM/KS WaveRT)" FontSize="16" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                            <TextBlock Text="{x:Bind ViewModel.DriverStatusText, Mode=OneWay}" FontSize="13" Foreground="{StaticResource ScamTextSecondaryBrush}" TextWrapping="Wrap" />
+                            <Border Style="{StaticResource ScamSubCardBorderStyle}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="1. ScamBluetooth Input (Render-Endpunkt → Engine-Capture)" FontWeight="SemiBold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                    <TextBlock Text="{x:Bind ViewModel.ScamInputStatus, Mode=OneWay}" FontSize="12" Foreground="{StaticResource ScamAccentBlueHoverBrush}" />
+                                    <TextBlock Text="Andere Programme wählen 'ScamBluetooth Input' als Wiedergabegerät, um Sound direkt in ScamBluetooth einzuspeisen." FontSize="12" Foreground="{StaticResource ScamTextSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource ScamSubCardBorderStyle}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="2. ScamBluetooth Output (Engine-Render → Capture-Endpunkt)" FontWeight="SemiBold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                    <TextBlock Text="{x:Bind ViewModel.ScamOutputStatus, Mode=OneWay}" FontSize="12" Foreground="{StaticResource ScamAccentBlueHoverBrush}" />
+                                    <TextBlock Text="Kommunikations- oder Aufnahmeprogramme (z. B. Discord, OBS, DAWs) wählen 'ScamBluetooth Output' als Mikrofon-/Eingabegerät." FontSize="12" Foreground="{StaticResource ScamTextSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== VIEW 4: SETTINGS ==================== -->
+                <StackPanel Visibility="{x:Bind ViewModel.IsSettingsVisible, Mode=OneWay}" Spacing="16">
+                    <TextBlock Text="Audio-Engine &amp; Anwendungseinstellungen" FontSize="24" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+
+                    <Border Style="{StaticResource ScamCardBorderStyle}">
+                        <StackPanel Spacing="16">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Buffer-Größe (Frames)" FontWeight="SemiBold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                <Slider Minimum="64" Maximum="2048" StepFrequency="64" Value="{x:Bind ViewModel.BufferFrames, Mode=TwoWay}" />
+                                <TextBlock Text="{x:Bind ViewModel.BufferFrames, Mode=OneWay}" FontFamily="{StaticResource ScamMonoFont}" Foreground="{StaticResource ScamAccentBlueHoverBrush}" />
+                            </StackPanel>
+
+                            <ToggleSwitch Header="WASAPI Exklusiv-Modus bevorzugen (geringste Latenz, falls vom Endpunkt unterstützt)"
+                                          IsOn="{x:Bind ViewModel.PreferExclusiveMode, Mode=TwoWay}" />
+
+                            <ComboBox Header="Verhalten bei Bluetooth-/Geräteverlust"
+                                      SelectedIndex="{x:Bind ViewModel.RecoveryPolicyIndex, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="Automatisch wiederverbinden (Empfohlen)" />
+                                <ComboBoxItem Content="Auf virtuelles ScamBluetooth-Gerät umschalten" />
+                                <ComboBoxItem Content="Audioübertragung sauber stoppen" />
+                            </ComboBox>
+
+                            <ToggleSwitch Header="Automatische Stream-Wiederaufnahme nach Reconnect"
+                                          IsOn="{x:Bind ViewModel.AutoResumeStreamOnReconnect, Mode=TwoWay}" />
+
+                            <ToggleSwitch Header="Hintergrund-AudioHost automatisch mit Windows starten"
+                                          IsOn="{x:Bind ViewModel.AutoStartWithWindows, Mode=TwoWay}" />
+
+                            <ToggleSwitch Header="Beim Schließen des Fensters im Hintergrund (System Tray) weiterlaufen"
+                                          IsOn="{x:Bind ViewModel.CloseToBackground, Mode=TwoWay}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Window>
