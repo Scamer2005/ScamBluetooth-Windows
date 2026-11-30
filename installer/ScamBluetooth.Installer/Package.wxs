@@ -111,9 +111,8 @@
                   Return="ignore" />
 
     <InstallExecuteSequence>
-      <Custom Action="..." Before="..." Condition="NOT Installed" />
-      <Custom Action="..." Before="..." Condition="REMOVE=&quot;ALL&quot;" />
-
+      <Custom Action="InstallSysVadDriver" Before="InstallFinalize" Condition="NOT Installed" />
+      <Custom Action="UninstallSysVadDriver" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>
 
     <Feature Id="ProductFeature" Title="ScamBluetooth Complete" Level="1">
