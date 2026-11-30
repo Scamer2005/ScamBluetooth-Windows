@@ -75,19 +75,28 @@ jobs:
             /p:SignMode=Off /p:EnableInf2cat=false /m
           if ($LASTEXITCODE -ne 0) { throw "Treiber-Build fehlgeschlagen" }
 
-          $outDir = "driver\ScamBluetooth.SysVAD\x64\$env:CONFIG"
-          $pkgDir = "$outDir\ScamBluetooth.SysVAD"
+          $outDir = (Resolve-Path "driver\ScamBluetooth.SysVAD\x64\$env:CONFIG").Path
+          $pkgDir = Join-Path $outDir "ScamBluetooth.SysVAD"
           New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
-          Copy-Item "$outDir\ScamBluetooth.SysVAD.sys", "$outDir\ScamBluetooth.SysVAD.inf" $pkgDir -Force
+          Copy-Item (Join-Path $outDir "ScamBluetooth.SysVAD.sys"), (Join-Path $outDir "ScamBluetooth.SysVAD.inf") $pkgDir -Force
 
-          $inf2cat = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter inf2cat.exe | Select-Object -First 1 -ExpandProperty FullName
+          $inf2cat = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter inf2cat.exe |
+                     Select-Object -First 1 -ExpandProperty FullName
+          if (-not $inf2cat) { throw "inf2cat.exe nicht gefunden" }
           & $inf2cat /driver:"$pkgDir" /os:10_VB_X64 /verbose
           if ($LASTEXITCODE -ne 0) { throw "Inf2Cat fehlgeschlagen" }
 
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64" -Filter signtool.exe | Select-Object -Last 1 -ExpandProperty FullName
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+                      Where-Object { $_.FullName -like "*\x64\signtool.exe" } |
+                      Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool.exe nicht gefunden" }
+
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=ScamBluetooth Test" -CertStoreLocation "Cert:\CurrentUser\My"
-          & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint "$pkgDir\ScamBluetooth.SysVAD.sys" "$pkgDir\scambluetooth.sysvad.cat"
+          & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint `
+            (Join-Path $pkgDir "ScamBluetooth.SysVAD.sys") `
+            (Join-Path $pkgDir "scambluetooth.sysvad.cat")
           if ($LASTEXITCODE -ne 0) { throw "SignTool fehlgeschlagen" }
+
 
 
       # ---------- 4. MSI (nur wenn der Treiber gebaut wurde, da die MSI ihn enthält) ----------
