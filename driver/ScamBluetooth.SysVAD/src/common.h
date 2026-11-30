@@ -1,6 +1,9 @@
 #pragma once
 
 #include <ntddk.h>
+#ifdef SCAM_DEFINE_GUIDS
+#include <initguid.h>
+#endif
 #include <portcls.h>
 #include <stdunk.h>
 #include <ks.h>
