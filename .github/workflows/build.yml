@@ -44,8 +44,8 @@ jobs:
         run: |
           $pub = "$env:GITHUB_WORKSPACE\artifacts\publish\$env:CONFIG"
           foreach ($p in @(@("Service","ScamBluetooth.Service"), @("Host","ScamBluetooth.AudioHost"))) {
-            dotnet publish "src\$($p[1])\$($p[1]).csproj" -c $env:CONFIG -r win-x64 --self-contained true -o "$pub\$($p[0])"
-            if ($LASTEXITCODE -ne 0) { throw "Publish von $($p[1]) fehlgeschlagen" }
+            dotnet publish "src\$($p)\$($p).csproj" -c $env:CONFIG -r win-x64 --self-contained true -o "$pub\$($p)"
+            if ($LASTEXITCODE -ne 0) { throw "Publish von $($p) fehlgeschlagen" }
           }
           # WinUI 3 braucht die MSBuild-Tasks aus Visual Studio -> msbuild statt dotnet publish
           msbuild src\ScamBluetooth.App\ScamBluetooth.App.csproj /restore /t:Publish `
@@ -59,7 +59,7 @@ jobs:
         id: wdk
         continue-on-error: true
         run: |
-          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2196230" -OutFile wdksetup.exe
+          Invoke-WebRequest -Uri "https://microsoft.com" -OutFile wdksetup.exe
           Start-Process .\wdksetup.exe -ArgumentList "/quiet /norestart" -Wait
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $vsix = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Vsix\VS2022" -Recurse -Filter WDK.vsix | Select-Object -First 1
@@ -69,10 +69,24 @@ jobs:
         id: driver
         if: steps.wdk.outcome == 'success'
         continue-on-error: true
-        run: >
-          msbuild driver\ScamBluetooth.SysVAD\ScamBluetooth.SysVAD.vcxproj
-          /p:Configuration=$env:CONFIG /p:Platform=x64 /m
-          /p:FileDigestAlgorithm=SHA256 /m
+        run: |
+          msbuild driver\ScamBluetooth.SysVAD\ScamBluetooth.SysVAD.vcxproj `
+            /p:Configuration=$env:CONFIG /p:Platform=x64 `
+            /p:SignMode=Off /m
+          if ($LASTEXITCODE -ne 0) { throw "Treiber-Build fehlgeschlagen" }
+
+          $outDir = "driver\ScamBluetooth.SysVAD\x64\$env:CONFIG"
+          $pkgDir = "$outDir\ScamBluetooth.SysVAD"
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          Copy-Item "$outDir\ScamBluetooth.SysVAD.sys", "$outDir\ScamBluetooth.SysVAD.inf" $pkgDir -Force
+
+          $kitBin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x64"
+          & "$kitBin\inf2cat.exe" /driver:"$pkgDir" /os:10_VB_X64 /verbose
+          if ($LASTEXITCODE -ne 0) { throw "Inf2Cat fehlgeschlagen" }
+
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=ScamBluetooth Test" -CertStoreLocation "Cert:\CurrentUser\My"
+          & "$kitBin\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint "$pkgDir\ScamBluetooth.SysVAD.sys" "$pkgDir\scambluetooth.sysvad.cat"
+          if ($LASTEXITCODE -ne 0) { throw "SignTool fehlgeschlagen" }
 
       # ---------- 4. MSI (nur wenn der Treiber gebaut wurde, da die MSI ihn enthält) ----------
       - name: MSI-Installer bauen (WiX v4)
