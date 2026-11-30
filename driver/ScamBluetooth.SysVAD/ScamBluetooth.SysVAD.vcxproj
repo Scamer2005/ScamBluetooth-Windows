@@ -47,7 +47,7 @@
       <PreprocessorDefinitions>POOL_NX_OPTIN=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>portcls.lib;stdunk.lib;ks.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>ksguid.lib;portcls.lib;stdunk.lib;ks.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
