@@ -283,11 +283,10 @@ STDMETHODIMP ScamMiniportWaveRTStream::GetPositionRegister(_Out_ PKSRTAUDIO_HWRE
     return STATUS_NOT_IMPLEMENTED;
 }
 
-STDMETHODIMP ScamMiniportWaveRTStream::GetHWLatency(_Out_ PKSRTAUDIO_HWLATENCY HwLatency) {
+STDMETHODIMP_(VOID) ScamMiniportWaveRTStream::GetHWLatency(_Out_ PKSRTAUDIO_HWLATENCY HwLatency) {
     HwLatency->FifoSize = 0;
     HwLatency->ChipsetDelay = 0;
     HwLatency->CodecDelay = 0;
-    return STATUS_SUCCESS;
 }
 
 STDMETHODIMP ScamMiniportWaveRTStream::GetPosition(_Out_ PKSAUDIO_POSITION Position) {
