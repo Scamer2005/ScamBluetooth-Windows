@@ -71,7 +71,7 @@ public:
 
     STDMETHODIMP GetClockRegister(_Out_ PKSRTAUDIO_HWREGISTER Register) override;
     STDMETHODIMP GetPositionRegister(_Out_ PKSRTAUDIO_HWREGISTER Register) override;
-    STDMETHODIMP GetHWLatency(_Out_ PKSRTAUDIO_HWLATENCY HwLatency) override;
+    STDMETHODIMP_(VOID) GetHWLatency(_Out_ PKSRTAUDIO_HWLATENCY HwLatency) override;
     STDMETHODIMP GetPosition(_Out_ PKSAUDIO_POSITION Position) override;
     STDMETHODIMP SetFormat(_In_ PKSDATAFORMAT DataFormat) override;
     STDMETHODIMP SetState(_In_ KSSTATE State) override;
