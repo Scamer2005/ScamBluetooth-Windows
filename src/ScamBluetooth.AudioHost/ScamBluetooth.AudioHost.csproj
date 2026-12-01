@@ -4,6 +4,9 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>ScamBluetooth.AudioHost</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\ScamBluetooth.Core\ScamBluetooth.Core.csproj" />

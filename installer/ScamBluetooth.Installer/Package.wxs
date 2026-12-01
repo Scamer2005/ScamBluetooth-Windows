@@ -32,6 +32,12 @@
                   Advertise="yes" />
       </Component>
 
+      <!-- Harvest all WinUI 3, WindowsAppSDK & .NET 8 runtime dependencies -->
+      <Files Include="$(var.PublishAppDir)**">
+        <Exclude Files="$(var.PublishAppDir)ScamBluetooth.App.exe" />
+        <Exclude Files="$(var.PublishAppDir)**\*.pdb" />
+      </Files>
+
       <Component Id="AudioHostExe" Guid="7B22D1A0-991C-4D44-A123-88C11F000202">
         <File Id="ScamBluetoothAudioHostExe" Source="$(var.PublishHostDir)ScamBluetooth.AudioHost.exe" KeyPath="yes" />
         <RegistryValue Root="HKLM"
@@ -45,17 +51,13 @@
         <File Id="ScamBluetoothAudioEngineDll" Source="$(var.NativeEngineOutDir)ScamBluetooth.AudioEngine.dll" KeyPath="yes" />
       </Component>
 
-      <Component Id="CoreLibDll" Guid="7B22D1A0-991C-4D44-A123-88C11F000204">
-        <File Id="ScamBluetoothCoreDll" Source="$(var.PublishAppDir)ScamBluetooth.Core.dll" KeyPath="yes" />
-      </Component>
-
       <Component Id="CleanProgramsFolder" Guid="7B22D1A0-991C-4D44-A123-88C11F000205">
         <RemoveFolder Id="RemoveProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
-        <RegistryValue Root="HKCU" Key="Software\ScamBluetooth" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\ScamBluetooth" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
-    <!-- Windows Service (Session 0) -->
+    <!-- Windows Service (Session 0) + all self-contained .NET 8 runtime files -->
     <ComponentGroup Id="ServiceComponents" Directory="ServiceFolder">
       <Component Id="WindowsServiceExe" Guid="7B22D1A0-991C-4D44-A123-88C11F000301">
         <File Id="ScamBluetoothServiceExe" Source="$(var.PublishServiceDir)ScamBluetooth.Service.exe" KeyPath="yes" />
@@ -74,6 +76,11 @@
                         Remove="uninstall"
                         Wait="yes" />
       </Component>
+
+      <Files Include="$(var.PublishServiceDir)**">
+        <Exclude Files="$(var.PublishServiceDir)ScamBluetooth.Service.exe" />
+        <Exclude Files="$(var.PublishServiceDir)**\*.pdb" />
+      </Files>
     </ComponentGroup>
 
     <!-- Virtual WDM/KS Audio Driver Package -->

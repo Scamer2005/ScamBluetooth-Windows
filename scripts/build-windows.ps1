@@ -26,13 +26,13 @@ dotnet publish "$Root\src\ScamBluetooth.App\ScamBluetooth.App.csproj" -c $Config
 Copy-Item "$Root\native\ScamBluetooth.AudioEngine\x64\$Configuration\ScamBluetooth.AudioEngine.dll" "$PublishRoot\Host\" -Force
 
 Write-Host "=== 4. Building WiX v4 MSI Installer ===" -ForegroundColor Cyan
-$DriverOut = "$Root\driver\ScamBluetooth.SysVAD\x64\$Configuration\ScamBluetooth.SysVAD\"
+$DriverOut = "$Root\driver\ScamBluetooth.SysVAD\x64\$Configuration\ScamBluetooth.SysVAD"
 dotnet build "$Root\installer\ScamBluetooth.Installer\ScamBluetooth.Installer.wixproj" `
     -c $Configuration `
-    -p:PublishAppDir="$PublishRoot\App\" `
-    -p:PublishHostDir="$PublishRoot\Host\" `
-    -p:PublishServiceDir="$PublishRoot\Service\" `
-    -p:NativeEngineOutDir="$Root\native\ScamBluetooth.AudioEngine\x64\$Configuration\" `
-    -p:DriverOutDir="$DriverOut"
+    -p:PublishAppDir="$PublishRoot\App\\" `
+    -p:PublishHostDir="$PublishRoot\Host\\" `
+    -p:PublishServiceDir="$PublishRoot\Service\\" `
+    -p:NativeEngineOutDir="$Root\native\ScamBluetooth.AudioEngine\x64\$Configuration\\" `
+    -p:DriverOutDir="$DriverOut\\"
 
 Write-Host "Build abgeschlossen. MSI liegt unter installer\ScamBluetooth.Installer\bin\$Configuration\" -ForegroundColor Green

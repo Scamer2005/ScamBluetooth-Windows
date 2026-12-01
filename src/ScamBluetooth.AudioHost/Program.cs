@@ -19,24 +19,45 @@ internal static class Program
     [STAThread]
     private static async Task Main(string[] args)
     {
-        using var singleInstance = new Mutex(true, @"Local\ScamBluetooth.AudioHost.Singleton", out bool createdNew);
-        if (!createdNew)
+        try
         {
-            return;
+            Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+
+            using var singleInstance = new Mutex(true, @"Local\ScamBluetooth.AudioHost.Singleton", out bool createdNew);
+            if (!createdNew)
+            {
+                return;
+            }
+
+            using var cts = new CancellationTokenSource();
+            var settingsStore = new SettingsStore();
+            using var coordinator = new AudioRoutingCoordinator(settingsStore);
+            await coordinator.InitializeAsync();
+
+            using var tray = new TrayIconController(
+                onOpenUi: LaunchWinUiApp,
+                onStopAudio: () => coordinator.StopRouting(userInitiated: true),
+                onExitHost: () => cts.Cancel());
+            tray.Start();
+
+            await RunIpcServerAsync(coordinator, cts);
         }
-
-        using var cts = new CancellationTokenSource();
-        var settingsStore = new SettingsStore();
-        using var coordinator = new AudioRoutingCoordinator(settingsStore);
-        await coordinator.InitializeAsync();
-
-        using var tray = new TrayIconController(
-            onOpenUi: LaunchWinUiApp,
-            onStopAudio: () => coordinator.StopRouting(userInitiated: true),
-            onExitHost: () => cts.Cancel());
-        tray.Start();
-
-        await RunIpcServerAsync(coordinator, cts);
+        catch (Exception ex)
+        {
+            try
+            {
+                var logDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "ScamBluetooth",
+                    "Logs");
+                Directory.CreateDirectory(logDir);
+                File.AppendAllText(
+                    Path.Combine(logDir, "audiohost-startup.log"),
+                    $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] ERROR:{Environment.NewLine}{ex}{Environment.NewLine}");
+            }
+            catch { }
+            Environment.ExitCode = 1;
+        }
     }
 
     private static async Task RunIpcServerAsync(AudioRoutingCoordinator coordinator, CancellationTokenSource cts)

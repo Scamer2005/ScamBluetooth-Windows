@@ -38,6 +38,9 @@ public sealed class ScamBluetoothWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Yield immediately so Windows SCM receives SERVICE_RUNNING without blocking on monitor startup
+        await Task.Yield();
+
         _logger.LogInformation("ScamBluetooth Service (Session 0) gestartet.");
 
         var pipeTask = RunHealthPipeServerAsync(stoppingToken);
@@ -74,35 +77,57 @@ public sealed class ScamBluetoothWorker : BackgroundService
                 _logger.LogWarning(ex, "Fehler bei Systemstatus-Prüfung.");
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(4), ct);
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(4), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 
     private async Task RunHealthPipeServerAsync(CancellationToken ct)
     {
-        var pipeSecurity = new PipeSecurity();
-        pipeSecurity.AddAccessRule(new PipeAccessRule(
-            new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
-            PipeAccessRights.ReadWrite,
-            AccessControlType.Allow));
-        pipeSecurity.AddAccessRule(new PipeAccessRule(
-            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
-            PipeAccessRights.FullControl,
-            AccessControlType.Allow));
+        PipeSecurity? pipeSecurity = null;
+        try
+        {
+            pipeSecurity = new PipeSecurity();
+            pipeSecurity.AddAccessRule(new PipeAccessRule(
+                new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+                PipeAccessRights.ReadWrite,
+                AccessControlType.Allow));
+            pipeSecurity.AddAccessRule(new PipeAccessRule(
+                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                PipeAccessRights.FullControl,
+                AccessControlType.Allow));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "PipeSecurity konnte nicht erstellt werden; nutze Standard-ACL.");
+        }
 
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                using var server = NamedPipeServerStreamAcl.Create(
-                    IpcConstants.ServicePipeName,
-                    PipeDirection.InOut,
-                    NamedPipeServerStream.MaxAllowedServerInstances,
-                    PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous,
-                    4096,
-                    4096,
-                    pipeSecurity);
+                using var server = pipeSecurity is not null
+                    ? NamedPipeServerStreamAcl.Create(
+                        IpcConstants.ServicePipeName,
+                        PipeDirection.InOut,
+                        NamedPipeServerStream.MaxAllowedServerInstances,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.Asynchronous,
+                        4096,
+                        4096,
+                        pipeSecurity)
+                    : new NamedPipeServerStream(
+                        IpcConstants.ServicePipeName,
+                        PipeDirection.InOut,
+                        NamedPipeServerStream.MaxAllowedServerInstances,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.Asynchronous);
 
                 await server.WaitForConnectionAsync(ct);
 
@@ -118,7 +143,14 @@ public sealed class ScamBluetoothWorker : BackgroundService
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Service Pipe-Anfrage fehlgeschlagen.");
-                await Task.Delay(250, ct);
+                try
+                {
+                    await Task.Delay(250, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
     }
@@ -127,13 +159,20 @@ public sealed class ScamBluetoothWorker : BackgroundService
     {
         try
         {
+            var pnputilPath = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
+            if (!File.Exists(pnputilPath))
+            {
+                pnputilPath = "pnputil.exe";
+            }
+
             using var proc = Process.Start(new ProcessStartInfo
             {
-                FileName = "pnputil.exe",
+                FileName = pnputilPath,
                 Arguments = "/enum-devices /class MEDIA /connected",
                 RedirectStandardOutput = true,
                 UseShellExecute = false,
-                CreateNoWindow = true
+                CreateNoWindow = true,
+                WorkingDirectory = AppContext.BaseDirectory
             });
             if (proc is null) return false;
             var output = proc.StandardOutput.ReadToEnd();
