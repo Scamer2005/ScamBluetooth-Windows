@@ -99,6 +99,7 @@ private:
     PPORTWAVERTSTREAM portStream_{nullptr};
     BOOLEAN capture_{FALSE};
     ULONG bytesPerSecond_{48000 * 2 * 4};
+    USHORT blockAlign_{8};
 
     PMDL dmaMdl_{nullptr};
     PUCHAR dmaBuffer_{nullptr};

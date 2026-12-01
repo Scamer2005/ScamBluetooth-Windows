@@ -51,6 +51,10 @@
         <File Id="ScamBluetoothAudioEngineDll" Source="$(var.NativeEngineOutDir)ScamBluetooth.AudioEngine.dll" KeyPath="yes" />
       </Component>
 
+      <Component Id="DriverSetupExe" Guid="7B22D1A0-991C-4D44-A123-88C11F000206">
+        <File Id="ScamBluetoothDriverSetupExe" Source="$(var.DriverSetupOutDir)ScamBluetooth.DriverSetup.exe" KeyPath="yes" />
+      </Component>
+
       <Component Id="CleanProgramsFolder" Guid="7B22D1A0-991C-4D44-A123-88C11F000205">
         <RemoveFolder Id="RemoveProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
         <RegistryValue Root="HKLM" Key="Software\ScamBluetooth" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
@@ -99,13 +103,19 @@
       </Component>
     </ComponentGroup>
 
-    <!-- Elevated PnPUtil Custom Actions for Driver Install & Clean Uninstall -->
-    <Property Id="PNPUTIL" Value="pnputil.exe" />
+    <!-- Elevated SetupAPI Custom Actions for Root Device Creation & Clean Uninstall -->
     <Property Id="POWERSHELL" Value="powershell.exe" />
 
     <CustomAction Id="InstallSysVadDriver"
-                  Property="PNPUTIL"
-                  ExeCommand="/add-driver &quot;[DriverFolder]ScamBluetooth.SysVAD.inf&quot; /install"
+                  FileRef="ScamBluetoothDriverSetupExe"
+                  ExeCommand="--install &quot;[DriverFolder]ScamBluetooth.SysVAD.inf&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="UninstallSysVadDriverRoot"
+                  FileRef="ScamBluetoothDriverSetupExe"
+                  ExeCommand="--uninstall"
                   Execute="deferred"
                   Impersonate="no"
                   Return="ignore" />
@@ -118,7 +128,8 @@
                   Return="ignore" />
 
     <InstallExecuteSequence>
-      <Custom Action="InstallSysVadDriver" Before="InstallFinalize" Condition="NOT Installed" />
+      <Custom Action="InstallSysVadDriver" Before="InstallFinalize" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="UninstallSysVadDriverRoot" Before="UninstallSysVadDriver" Condition="REMOVE=&quot;ALL&quot;" />
       <Custom Action="UninstallSysVadDriver" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>
 

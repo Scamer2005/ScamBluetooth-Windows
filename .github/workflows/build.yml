@@ -33,11 +33,13 @@ jobs:
         with:
           msbuild-architecture: x64
 
-      # ---------- 1. Native C++20 Audio-Engine ----------
-      - name: Native Audio-Engine bauen
-        run: >
-          msbuild native\ScamBluetooth.AudioEngine\ScamBluetooth.AudioEngine.vcxproj
-          /p:Configuration=$env:CONFIG /p:Platform=x64 /m
+      # ---------- 1. Native C++20 Audio-Engine & DriverSetup ----------
+      - name: Native Audio-Engine & DriverSetup bauen
+        run: |
+          msbuild native\ScamBluetooth.AudioEngine\ScamBluetooth.AudioEngine.vcxproj /p:Configuration=$env:CONFIG /p:Platform=x64 /m
+          if ($LASTEXITCODE -ne 0) { throw "AudioEngine Build fehlgeschlagen" }
+          msbuild native\ScamBluetooth.DriverSetup\ScamBluetooth.DriverSetup.vcxproj /p:Configuration=$env:CONFIG /p:Platform=x64 /m
+          if ($LASTEXITCODE -ne 0) { throw "DriverSetup Build fehlgeschlagen" }
 
       # ---------- 2. .NET: Service, AudioHost, WinUI-3-App ----------
       - name: .NET-Projekte veröffentlichen
@@ -53,6 +55,10 @@ jobs:
             /p:PublishDir="$pub\App\" /m
           if ($LASTEXITCODE -ne 0) { throw "Publish von ScamBluetooth.App fehlgeschlagen" }
           Copy-Item "native\ScamBluetooth.AudioEngine\x64\$env:CONFIG\ScamBluetooth.AudioEngine.dll" "$pub\Host\" -Force
+          Copy-Item "native\ScamBluetooth.DriverSetup\x64\$env:CONFIG\ScamBluetooth.DriverSetup.exe" "$pub\App\" -Force
+
+      - name: .NET Core Unit-Tests ausführen
+        run: dotnet test tests\ScamBluetooth.Core.Tests\ScamBluetooth.Core.Tests.csproj -c $env:CONFIG --verbosity normal
 
       # ---------- 3. Treiber (braucht das WDK, ist auf Runnern nicht vorinstalliert) ----------
       - name: WDK installieren
@@ -111,7 +117,8 @@ jobs:
             -p:PublishHostDir="$pub\Host\\" `
             -p:PublishServiceDir="$pub\Service\\" `
             -p:NativeEngineOutDir="$ws\native\ScamBluetooth.AudioEngine\x64\$env:CONFIG\\" `
-            -p:DriverOutDir="$ws\driver\ScamBluetooth.SysVAD\x64\$env:CONFIG\ScamBluetooth.SysVAD\\"
+            -p:DriverOutDir="$ws\driver\ScamBluetooth.SysVAD\x64\$env:CONFIG\ScamBluetooth.SysVAD\\" `
+            -p:DriverSetupOutDir="$ws\native\ScamBluetooth.DriverSetup\x64\$env:CONFIG\\"
 
 
       # ---------- Ausgabe ----------

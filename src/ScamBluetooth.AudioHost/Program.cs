@@ -112,10 +112,27 @@ internal static class Program
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr FindWindowW(string? lpClassName, string? lpWindowName);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
     private static void LaunchWinUiApp()
     {
         try
         {
+            var existingHwnd = FindWindowW(null, "ScamBluetooth — Audio Bridge & Bluetooth Redirector");
+            if (existingHwnd != IntPtr.Zero)
+            {
+                ShowWindow(existingHwnd, 9); // SW_RESTORE
+                SetForegroundWindow(existingHwnd);
+                return;
+            }
+
             var hostDir = AppContext.BaseDirectory;
             var uiExe = Path.Combine(hostDir, "ScamBluetooth.App.exe");
             if (File.Exists(uiExe))

@@ -3,6 +3,7 @@
 #include "scam_audio_types.h"
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@ public:
     void SetCallback(ScamDeviceChangedCallback callback, void* userContext);
     HRESULT EnumerateEndpoints(std::vector<ScamEndpointInfoC>& outEndpoints);
     HRESULT GetDeviceById(const wchar_t* deviceId, IMMDevice** outDevice);
+    IMMDeviceEnumerator* GetRawEnumerator() const { return enumerator_.Get(); }
 
     // IUnknown
     ULONG STDMETHODCALLTYPE AddRef() override;

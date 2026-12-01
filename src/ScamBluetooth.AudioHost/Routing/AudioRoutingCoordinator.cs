@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using ScamBluetooth.AudioHost.Bluetooth;
 using ScamBluetooth.Core.Ipc;
@@ -24,7 +23,8 @@ public sealed class AudioRoutingCoordinator : IDisposable
     private string? _activeAlertMessage;
     private bool _activeAlertIsError;
     private CancellationTokenSource? _recoveryCts;
-    private bool _serviceRunning;
+    private ServiceHealthReport? _lastServiceHealth;
+    private DateTimeOffset _lastServiceHealthQuery = DateTimeOffset.MinValue;
     private bool _disposed;
 
     public event Action? StateUpdated;
@@ -38,6 +38,7 @@ public sealed class AudioRoutingCoordinator : IDisposable
 
         _btManager.DevicesChanged += OnDevicesOrBluetoothChanged;
         _a2dpSinkHost.StateChanged += OnDevicesOrBluetoothChanged;
+        _a2dpSinkHost.UnexpectedSourceDisconnected += OnA2dpSourceDisconnected;
     }
 
     public async Task InitializeAsync()
@@ -58,8 +59,7 @@ public sealed class AudioRoutingCoordinator : IDisposable
         await _a2dpSinkHost.SetEnabledAsync(_settings.EnableScamBluetoothSpeaker);
         ApplyAutoStartRegistry(_settings.AutoStartWithWindows);
 
-        var svcHealth = await NamedPipeClientHelper.QueryServiceHealthAsync();
-        _serviceRunning = svcHealth?.ServiceActive ?? false;
+        await RefreshServiceHealthAsync(force: true);
     }
 
     public async Task<IpcResponse> HandleCommandAsync(IpcRequest req)
@@ -67,6 +67,7 @@ public sealed class AudioRoutingCoordinator : IDisposable
         switch (req.Command)
         {
             case IpcCommandType.GetStatusSnapshot:
+                await RefreshServiceHealthAsync(force: false);
                 return new IpcResponse { Success = true, Snapshot = BuildSnapshot() };
 
             case IpcCommandType.SetMode when req.Mode.HasValue:
@@ -93,15 +94,25 @@ public sealed class AudioRoutingCoordinator : IDisposable
             case IpcCommandType.ToggleVirtualSpeaker when req.EnableVirtualSpeaker.HasValue:
                 _settings.EnableScamBluetoothSpeaker = req.EnableVirtualSpeaker.Value;
                 _settingsStore.Save(_settings);
+                if (!_settings.EnableScamBluetoothSpeaker &&
+                    _settings.ModePreferences[_settings.LastMode].PreferredInputId == ModeCapabilityFilter.VirtualSpeakerInputId)
+                {
+                    StopRouting(userInitiated: false);
+                }
                 await _a2dpSinkHost.SetEnabledAsync(_settings.EnableScamBluetoothSpeaker);
                 return new IpcResponse { Success = true, Snapshot = BuildSnapshot() };
 
             case IpcCommandType.ConnectA2dpSource when !string.IsNullOrWhiteSpace(req.TargetBluetoothDeviceId):
-                await _a2dpSinkHost.ConnectSourceAsync(req.TargetBluetoothDeviceId);
-                return new IpcResponse { Success = true, Snapshot = BuildSnapshot() };
+                var (connOk, connErr) = await _a2dpSinkHost.ConnectSourceAsync(req.TargetBluetoothDeviceId);
+                return new IpcResponse
+                {
+                    Success = connOk,
+                    ErrorMessage = connErr,
+                    Snapshot = BuildSnapshot()
+                };
 
             case IpcCommandType.DisconnectA2dpSource:
-                _a2dpSinkHost.DisconnectActiveSource();
+                await _a2dpSinkHost.DisconnectSourceAsync(req.TargetBluetoothDeviceId);
                 return new IpcResponse { Success = true, Snapshot = BuildSnapshot() };
 
             case IpcCommandType.UpdateAudioSettings when req.UpdatedSettings is not null:
@@ -111,8 +122,8 @@ public sealed class AudioRoutingCoordinator : IDisposable
             case IpcCommandType.RefreshDevices:
                 RefreshEndpoints();
                 await _btManager.RefreshAllAsync();
-                var svc = await NamedPipeClientHelper.QueryServiceHealthAsync();
-                _serviceRunning = svc?.ServiceActive ?? false;
+                await _a2dpSinkHost.RefreshAsync();
+                await RefreshServiceHealthAsync(force: true);
                 return new IpcResponse { Success = true, Snapshot = BuildSnapshot() };
 
             default:
@@ -185,24 +196,49 @@ public sealed class AudioRoutingCoordinator : IDisposable
                 return (false, msg);
             }
 
+            bool isVirtualSpeaker = selectedInput.Id == ModeCapabilityFilter.VirtualSpeakerInputId;
+            ScamA2dpSessionProbeNative probe = default;
+            if (isVirtualSpeaker)
+            {
+                AudioEngineInterop.scam_engine_probe_a2dp_session(
+                    _engineHandle,
+                    speakerStatus.ConnectedSourceDeviceName,
+                    out probe);
+            }
+
+            var validation = ModeCapabilityFilter.ValidateRoute(
+                mode,
+                selectedInput,
+                selectedOutput,
+                isVirtualSpeaker ? probe.HostRenderEndpointId : null);
+
+            if (!validation.IsAllowed)
+            {
+                _userWantsStreaming = false;
+                _activeAlertMessage = validation.RejectionReason;
+                _activeAlertIsError = true;
+                return (false, validation.RejectionReason);
+            }
+
             pref.PreferredInputId = selectedInput.Id;
             pref.PreferredOutputId = selectedOutput.Id;
             _settingsStore.Save(_settings);
 
-            bool useProcessLoopback = selectedInput.Id == ModeCapabilityFilter.VirtualSpeakerInputId;
-
             var cfg = new ScamEngineConfigNative
             {
                 Mode = (int)mode,
-                InputDeviceId = useProcessLoopback ? string.Empty : selectedInput.Id,
+                InputDeviceId = isVirtualSpeaker ? string.Empty : selectedInput.Id,
                 OutputDeviceId = selectedOutput.Id,
-                UseProcessLoopback = useProcessLoopback ? 1u : 0u,
-                TargetLoopbackPid = useProcessLoopback ? _a2dpSinkHost.CurrentHostProcessId : 0u,
+                UseProcessLoopback = isVirtualSpeaker ? 1u : 0u,
+                TargetLoopbackPid = (isVirtualSpeaker && probe.FoundSession != 0) ? probe.SessionProcessId : 0u,
                 PreferredSampleRate = _settings.PreferredSampleRate,
                 BufferFrames = Math.Clamp(_settings.BufferFrames, 64u, 2048u),
                 PreferExclusiveMode = _settings.PreferExclusiveMode ? 1u : 0u,
                 InputTransportKind = (int)selectedInput.TransportKind,
-                OutputTransportKind = (int)selectedOutput.TransportKind
+                OutputTransportKind = (int)selectedOutput.TransportKind,
+                PassthroughMonitorOnly = validation.UsePassthroughMonitor ? 1u : 0u,
+                A2dpSourceHint = speakerStatus.ConnectedSourceDeviceName ?? string.Empty,
+                LoopbackFallbackEndpointId = isVirtualSpeaker ? (probe.HostRenderEndpointId ?? string.Empty) : string.Empty
             };
 
             int hr = AudioEngineInterop.scam_engine_start(_engineHandle, ref cfg);
@@ -251,17 +287,55 @@ public sealed class AudioRoutingCoordinator : IDisposable
         var scamIn = _cachedEndpoints.FirstOrDefault(e => e.TransportKind == TransportKind.VirtualScamInput);
         var scamOut = _cachedEndpoints.FirstOrDefault(e => e.TransportKind == TransportKind.VirtualScamOutput);
 
+        bool serviceActive = _lastServiceHealth?.ServiceActive ?? false;
+        bool rootCreated = _lastServiceHealth?.RootDevicePresent ?? (scamIn is not null || scamOut is not null);
+        uint pnpProblem = _lastServiceHealth?.PnpProblemCode ?? 0;
+        bool testSigning = _lastServiceHealth?.TestSigningEnabled ?? false;
+
+        string driverDiag;
+        if (scamIn is not null && scamOut is not null)
+        {
+            driverDiag = "ScamBluetooth.SysVAD (WDM/KS) aktiv – beide virtuellen Schnittstellen betriebsbereit.";
+        }
+        else if (rootCreated && pnpProblem == 52)
+        {
+            driverDiag = testSigning
+                ? "Root-Gerät vorhanden, Code 52 (Zertifikat nicht vertrauenswürdig oder Neustart ausstehend)."
+                : "Root-Gerät vorhanden, aber Windows Test-Signatur-Modus ist aus (Code 52).";
+        }
+        else if (!string.IsNullOrWhiteSpace(_lastServiceHealth?.Message) && serviceActive)
+        {
+            driverDiag = _lastServiceHealth.Message;
+        }
+        else
+        {
+            driverDiag = "Virtueller Treiber ScamBluetooth.SysVAD nicht aktiv oder Setup erforderlich.";
+        }
+
         var driverStatus = new VirtualDriverStatus(
+            rootCreated,
             scamIn is not null || scamOut is not null,
             scamIn is not null,
             scamOut is not null,
+            pnpProblem,
+            testSigning,
             scamIn?.Id,
             scamOut?.Id,
-            (scamIn is not null && scamOut is not null)
-                ? "ScamBluetooth.SysVAD (WDM/KS) aktiv – beide virtuellen Schnittstellen betriebsbereit."
-                : "Virtueller Treiber ScamBluetooth.SysVAD nicht aktiv oder Test-Signatur/Installation erforderlich.");
+            driverDiag);
 
-        // Check if engine transitioned into error state asynchronously due to device removal
+        var enrichedDevices = _btManager.GetExternalBluetoothAudioDevices()
+            .Select(d =>
+            {
+                var (isAvail, isOpened, connId) = _a2dpSinkHost.GetDeviceSinkState(d.BluetoothAddress, d.Name);
+                return d with
+                {
+                    IsA2dpSinkAvailable = isAvail,
+                    IsA2dpSinkOpened = isOpened,
+                    A2dpSinkConnectionId = connId
+                };
+            })
+            .ToList();
+
         if (telemetry.State == StreamState.Error && _userWantsStreaming)
         {
             _activeAlertMessage = telemetry.StatusMessage;
@@ -270,19 +344,33 @@ public sealed class AudioRoutingCoordinator : IDisposable
         }
 
         return new HostStatusSnapshot(
-            _serviceRunning,
+            serviceActive,
             true,
             mode,
             pref.PreferredInputId,
             pref.PreferredOutputId,
             _cachedEndpoints,
-            _btManager.GetExternalBluetoothAudioDevices(),
+            enrichedDevices,
             speaker,
             mic,
             driverStatus,
             telemetry,
-            _activeAlertMessage,
-            _activeAlertIsError);
+            _activeAlertMessage ?? speaker.ErrorMessage,
+            _activeAlertIsError || !string.IsNullOrWhiteSpace(speaker.ErrorMessage));
+    }
+
+    private async Task RefreshServiceHealthAsync(bool force)
+    {
+        if (!force && (DateTimeOffset.UtcNow - _lastServiceHealthQuery) < TimeSpan.FromSeconds(3))
+        {
+            return;
+        }
+        _lastServiceHealthQuery = DateTimeOffset.UtcNow;
+        var health = await NamedPipeClientHelper.QueryServiceHealthAsync();
+        if (health is not null)
+        {
+            _lastServiceHealth = health;
+        }
     }
 
     private void RefreshEndpoints()
@@ -342,7 +430,16 @@ public sealed class AudioRoutingCoordinator : IDisposable
             t.FramesProcessed,
             t.UnderrunCount,
             t.OverrunCount,
-            t.StatusMessage ?? string.Empty);
+            t.StatusMessage ?? string.Empty,
+            (CaptureModeKind)t.CaptureModeKind,
+            t.ActiveSessionInfo ?? string.Empty);
+    }
+
+    private void OnA2dpSourceDisconnected(string sourceName)
+    {
+        _activeAlertMessage = $"A2DP-Quelle '{sourceName}' getrennt. Verbindung über 'Bluetooth-Geräte' wiederherstellbar.";
+        _activeAlertIsError = true;
+        StateUpdated?.Invoke();
     }
 
     private void OnDevicesOrBluetoothChanged()

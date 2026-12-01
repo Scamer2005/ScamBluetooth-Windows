@@ -49,6 +49,9 @@ public sealed class ServiceHealthReport
 {
     public bool ServiceActive { get; set; }
     public bool DriverInstalled { get; set; }
+    public bool RootDevicePresent { get; set; }
+    public uint PnpProblemCode { get; set; }
+    public bool TestSigningEnabled { get; set; }
     public bool BluetoothGatewayServiceRunning { get; set; }
     public bool AudioHostProcessDetected { get; set; }
     public string Message { get; set; } = string.Empty;

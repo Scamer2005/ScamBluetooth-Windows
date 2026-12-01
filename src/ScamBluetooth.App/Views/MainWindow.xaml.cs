@@ -136,7 +136,13 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Button btn && btn.Tag is string deviceId)
         {
-            await ViewModel.ConnectSourceToSpeakerAsync(deviceId);
+            await ViewModel.ToggleA2dpByDeviceIdAsync(deviceId);
         }
     }
+
+    private async void OnDisconnectA2dpClick(object sender, RoutedEventArgs e) =>
+        await ViewModel.DisconnectVirtualSpeakerAsync();
+
+    private async void OnRepairDriverClick(object sender, RoutedEventArgs e) =>
+        await ViewModel.RunDriverSetupAsync();
 }

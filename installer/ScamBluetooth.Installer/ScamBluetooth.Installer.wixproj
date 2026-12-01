@@ -5,6 +5,6 @@
     <Cultures>de-DE;en-US</Cultures>
     <SuppressIces>ICE03</SuppressIces>
     <SuppressSpecificWarnings>1076</SuppressSpecificWarnings>
-    <DefineConstants>PublishAppDir=$(PublishAppDir);PublishHostDir=$(PublishHostDir);PublishServiceDir=$(PublishServiceDir);NativeEngineOutDir=$(NativeEngineOutDir);DriverOutDir=$(DriverOutDir)</DefineConstants>
+    <DefineConstants>PublishAppDir=$(PublishAppDir);PublishHostDir=$(PublishHostDir);PublishServiceDir=$(PublishServiceDir);NativeEngineOutDir=$(NativeEngineOutDir);DriverOutDir=$(DriverOutDir);DriverSetupOutDir=$(DriverSetupOutDir)</DefineConstants>
   </PropertyGroup>
 </Project>

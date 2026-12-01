@@ -35,6 +35,7 @@ public:
 
     void GetTelemetry(ScamEngineTelemetry& outTelemetry);
     HRESULT EnumerateEndpoints(ScamEndpointInfoC* outArray, int32_t maxCount, int32_t* outCount);
+    HRESULT ProbeA2dpSession(const wchar_t* sourceNameHint, ScamA2dpSessionProbe& outProbe);
     void RegisterDeviceCallback(ScamDeviceChangedCallback callback, void* userContext);
 
 private:
@@ -67,6 +68,8 @@ private:
     float captureStreamLatencyMs_{0.0f};
     float renderStreamLatencyMs_{0.0f};
     bool exclusiveActive_{false};
+    bool captureUsesPolling_{false};
+    bool passthroughMonitorOnly_{false};
 
     LockFreeRingBuffer ringBuffer_;
     AudioConverter converter_;
@@ -81,6 +84,7 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<int32_t> streamState_{SCAM_STATE_STOPPED};
     std::atomic<int32_t> lastErrorCode_{0};
+    std::atomic<int32_t> captureModeKind_{SCAM_CAPTURE_DIRECT_ENDPOINT};
     std::atomic<uint64_t> framesProcessed_{0};
 
     std::atomic<float> inputPeakL_{0.0f};
@@ -90,6 +94,7 @@ private:
 
     std::mutex statusMutex_;
     std::wstring statusMessage_{L"Bereit"};
+    std::wstring activeSessionInfo_;
 };
 
 } // namespace scam::audio

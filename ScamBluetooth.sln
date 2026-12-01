@@ -16,6 +16,10 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "ScamBluetooth.SysVAD", "dri
 EndProject
 Project("{B718A162-0361-4B0E-920B-D8C2229F2260}") = "ScamBluetooth.Installer", "installer\ScamBluetooth.Installer\ScamBluetooth.Installer.wixproj", "{B1A23401-4E5F-4A1B-9C10-100000000007}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "ScamBluetooth.DriverSetup", "native\ScamBluetooth.DriverSetup\ScamBluetooth.DriverSetup.vcxproj", "{B1A23401-4E5F-4A1B-9C10-100000000008}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ScamBluetooth.Core.Tests", "tests\ScamBluetooth.Core.Tests\ScamBluetooth.Core.Tests.csproj", "{B1A23401-4E5F-4A1B-9C10-100000000009}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -46,6 +50,14 @@ Global
 		{B1A23401-4E5F-4A1B-9C10-100000000006}.Release|x64.ActiveCfg = Release|x64
 		{B1A23401-4E5F-4A1B-9C10-100000000007}.Debug|x64.ActiveCfg = Debug|x64
 		{B1A23401-4E5F-4A1B-9C10-100000000007}.Release|x64.ActiveCfg = Release|x64
+		{B1A23401-4E5F-4A1B-9C10-100000000008}.Debug|x64.ActiveCfg = Debug|x64
+		{B1A23401-4E5F-4A1B-9C10-100000000008}.Debug|x64.Build.0 = Debug|x64
+		{B1A23401-4E5F-4A1B-9C10-100000000008}.Release|x64.ActiveCfg = Release|x64
+		{B1A23401-4E5F-4A1B-9C10-100000000008}.Release|x64.Build.0 = Release|x64
+		{B1A23401-4E5F-4A1B-9C10-100000000009}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B1A23401-4E5F-4A1B-9C10-100000000009}.Debug|x64.Build.0 = Debug|Any CPU
+		{B1A23401-4E5F-4A1B-9C10-100000000009}.Release|x64.ActiveCfg = Release|Any CPU
+		{B1A23401-4E5F-4A1B-9C10-100000000009}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

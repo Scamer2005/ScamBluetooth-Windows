@@ -32,6 +32,14 @@ public enum TransportKind
     A2dpSinkLoopback = 5
 }
 
+public enum CaptureModeKind
+{
+    DirectEndpoint = 0,
+    ProcessLoopback = 1,
+    EndpointLoopback = 2,
+    PassthroughMonitor = 3
+}
+
 public enum DisconnectRecoveryPolicy
 {
     AutoReconnect = 0,
@@ -84,12 +92,23 @@ public sealed record BluetoothDeviceInfo(
     bool IsConnected,
     BluetoothProfileCapabilities Profiles,
     BluetoothDeviceClassification Classification,
-    string? ConnectedA2dpSourceState)
+    string? ConnectedA2dpSourceState,
+    bool IsA2dpSinkAvailable = false,
+    bool IsA2dpSinkOpened = false,
+    string? A2dpSinkConnectionId = null)
 {
     public bool IsExternalDevice =>
         Classification is BluetoothDeviceClassification.ExternalAudioSource
             or BluetoothDeviceClassification.ExternalAudioOutput
             or BluetoothDeviceClassification.ExternalDualRole;
+
+    public string A2dpActionLabel => IsA2dpSinkOpened ? "Verbindung trennen" : "Audio empfangen (Öffnen)";
+
+    public string A2dpStatusBadge => IsA2dpSinkOpened
+        ? "A2DP Sink aktiv"
+        : IsA2dpSinkAvailable
+            ? "A2DP Sink bereit (lauscht)"
+            : (IsConnected ? "Verbunden" : (IsPaired ? "Gekoppelt" : "Verfügbar"));
 
     public string ProfileSummary
     {
@@ -109,10 +128,13 @@ public sealed record BluetoothDeviceInfo(
 public sealed record VirtualSpeakerStatus(
     bool IsEnabled,
     bool IsSupported,
+    bool IsBluetoothRadioActive,
     bool IsReceivingAudio,
+    int ListeningSourceCount,
     string? ConnectedSourceDeviceId,
     string? ConnectedSourceDeviceName,
     string ConnectionStateLabel,
+    string RequirementsSummary,
     string? ErrorMessage);
 
 public sealed record VirtualMicrophoneStatus(
@@ -122,9 +144,12 @@ public sealed record VirtualMicrophoneStatus(
     string TechnicalLimitationReason);
 
 public sealed record VirtualDriverStatus(
+    bool IsRootDeviceCreated,
     bool IsDriverInstalled,
     bool IsScamInputPresent,
     bool IsScamOutputPresent,
+    uint PnpProblemCode,
+    bool IsTestSigningEnabled,
     string? ScamInputEndpointId,
     string? ScamOutputEndpointId,
     string DiagnosticMessage);
@@ -149,7 +174,18 @@ public sealed record EngineTelemetrySnapshot(
     ulong FramesProcessed,
     ulong UnderrunCount,
     ulong OverrunCount,
-    string StatusMessage);
+    string StatusMessage,
+    CaptureModeKind CaptureMode = CaptureModeKind.DirectEndpoint,
+    string ActiveSessionInfo = "")
+{
+    public string CaptureModeLabel => CaptureMode switch
+    {
+        CaptureModeKind.ProcessLoopback => "Isoliertes Process-Loopback",
+        CaptureModeKind.EndpointLoopback => "A2DP-Host-Endpoint-Loopback",
+        CaptureModeKind.PassthroughMonitor => "Natives Passthrough-Monitoring",
+        _ => "Direkter WASAPI-Endpunkt"
+    };
+}
 
 public sealed record HostStatusSnapshot(
     bool ServiceRunning,
@@ -166,6 +202,11 @@ public sealed record HostStatusSnapshot(
     string? ActiveAlertMessage,
     bool ActiveAlertIsError);
 
+public sealed record RouteValidationResult(
+    bool IsAllowed,
+    bool UsePassthroughMonitor,
+    string? RejectionReason);
+
 public static class ModeCapabilityFilter
 {
     public const string VirtualSpeakerInputId = "scam://virtual-speaker-a2dp-sink";
@@ -181,7 +222,6 @@ public static class ModeCapabilityFilter
         {
             case OperatingMode.BluetoothToPhysical:
             case OperatingMode.BluetoothToBluetooth:
-                // Own virtual Bluetooth speaker (A2DP Sink via AudioPlaybackConnection)
                 list.Add(new AudioEndpointInfo(
                     VirtualSpeakerInputId,
                     speakerStatus.ConnectedSourceDeviceName is { Length: > 0 } src
@@ -191,10 +231,9 @@ public static class ModeCapabilityFilter
                     TransportKind.A2dpSinkLoopback,
                     48000,
                     2,
-                    speakerStatus.IsEnabled,
+                    speakerStatus.IsEnabled && speakerStatus.IsSupported,
                     false));
 
-                // External Bluetooth Capture endpoints (e.g. Bluetooth Headset Mic / HFP)
                 foreach (var ep in endpoints)
                 {
                     if (ep.IsActive && ep.Direction == EndpointDirection.Capture &&
@@ -206,7 +245,6 @@ public static class ModeCapabilityFilter
                 break;
 
             case OperatingMode.PhysicalToBluetooth:
-                // Physical microphones/line-in AND virtual ScamBluetooth Input (loopback from apps)
                 foreach (var ep in endpoints)
                 {
                     if (!ep.IsActive) continue;
@@ -237,7 +275,7 @@ public static class ModeCapabilityFilter
             case OperatingMode.BluetoothToPhysical:
                 foreach (var ep in endpoints)
                 {
-                    if (!ep.IsActive || ep.Id == excludedInputId) continue;
+                    if (!ep.IsActive || string.Equals(ep.Id, excludedInputId, StringComparison.OrdinalIgnoreCase)) continue;
                     if (ep.Direction == EndpointDirection.Render &&
                         ep.TransportKind is TransportKind.Physical or TransportKind.VirtualScamOutput)
                     {
@@ -250,7 +288,7 @@ public static class ModeCapabilityFilter
             case OperatingMode.PhysicalToBluetooth:
                 foreach (var ep in endpoints)
                 {
-                    if (!ep.IsActive || ep.Id == excludedInputId) continue;
+                    if (!ep.IsActive || string.Equals(ep.Id, excludedInputId, StringComparison.OrdinalIgnoreCase)) continue;
                     if (ep.Direction == EndpointDirection.Render &&
                         ep.TransportKind is TransportKind.BluetoothA2dp or TransportKind.BluetoothHfp)
                     {
@@ -261,5 +299,56 @@ public static class ModeCapabilityFilter
         }
 
         return list;
+    }
+
+    public static RouteValidationResult ValidateRoute(
+        OperatingMode mode,
+        AudioEndpointInfo? input,
+        AudioEndpointInfo? output,
+        string? a2dpSessionHostEndpointId)
+    {
+        if (input is null)
+        {
+            return new RouteValidationResult(false, false, "Kein kompatibles Input-Gerät ausgewählt.");
+        }
+        if (output is null)
+        {
+            return new RouteValidationResult(false, false, "Kein kompatibles Output-Gerät ausgewählt.");
+        }
+
+        if (string.Equals(input.Id, output.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return new RouteValidationResult(false, false, "Rückkopplungsschutz: Eingang und Ausgang dürfen nicht identisch sein.");
+        }
+
+        if (input.IsVirtualScam && output.IsVirtualScam && input.TransportKind == output.TransportKind)
+        {
+            return new RouteValidationResult(false, false, "Rückkopplungsschutz: Virtuelle Schnittstelle kann nicht auf sich selbst geroutet werden.");
+        }
+
+        if (input.Id == VirtualSpeakerInputId)
+        {
+            if (!input.IsActive)
+            {
+                return new RouteValidationResult(false, false, "ScamBluetooth Speaker (A2DP Sink) ist deaktiviert oder wird vom System nicht unterstützt.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(a2dpSessionHostEndpointId) &&
+                string.Equals(output.Id, a2dpSessionHostEndpointId, StringComparison.OrdinalIgnoreCase))
+            {
+                if (mode == OperatingMode.BluetoothToPhysical)
+                {
+                    // Prevent double-audio/echo: monitor natively without duplicate render
+                    return new RouteValidationResult(true, UsePassthroughMonitor: true, null);
+                }
+
+                return new RouteValidationResult(
+                    false,
+                    false,
+                    "Rückkopplungsschutz: Das gewählte Bluetooth-Zielgerät dient bereits als Windows-A2DP-Host-Ausgang.");
+            }
+        }
+
+        return new RouteValidationResult(true, false, null);
     }
 }

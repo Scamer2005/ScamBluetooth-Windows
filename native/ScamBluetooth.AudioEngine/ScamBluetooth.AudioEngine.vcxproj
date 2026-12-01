@@ -71,6 +71,7 @@
     <ClInclude Include="include\latency_tracker.h" />
     <ClInclude Include="src\wasapi_device_enumerator.h" />
     <ClInclude Include="src\process_loopback_capture.h" />
+    <ClInclude Include="src\a2dp_session_resolver.h" />
     <ClInclude Include="src\wasapi_audio_router.h" />
   </ItemGroup>
   <ItemGroup>
@@ -78,6 +79,7 @@
     <ClCompile Include="src\latency_tracker.cpp" />
     <ClCompile Include="src\wasapi_device_enumerator.cpp" />
     <ClCompile Include="src\process_loopback_capture.cpp" />
+    <ClCompile Include="src\a2dp_session_resolver.cpp" />
     <ClCompile Include="src\wasapi_audio_router.cpp" />
     <ClCompile Include="src\engine_exports.cpp" />
   </ItemGroup>

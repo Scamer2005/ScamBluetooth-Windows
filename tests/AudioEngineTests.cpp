@@ -229,6 +229,49 @@ void TestLatencyTrackerSeparation() {
     std::cout << "[PASS] TestLatencyTrackerSeparation\n";
 }
 
+void TestDownmixOverrunAndAbiContracts() {
+    // 1. Stereo 48kHz -> Mono 16kHz (e.g. Mode 3 Physical->Bluetooth HFP)
+    AudioConverter hfpConv;
+    hfpConv.Configure(48000, 2, 16000, 1, 1024);
+    assert(hfpConv.IsResamplingActive());
+
+    std::vector<float> stereoIn(480 * 2);
+    for (std::size_t f = 0; f < 480; ++f) {
+        stereoIn[f * 2] = 0.8f;
+        stereoIn[f * 2 + 1] = 0.2f;
+    }
+    std::size_t outFrames = 0;
+    const float* monoOut1 = hfpConv.Process(stereoIn.data(), 480, outFrames);
+    assert(outFrames >= 158 && outFrames <= 162);
+    assert(monoOut1[0] == 0.0f); // anti-click fade-in starts at 0
+
+    const float* monoOut2 = hfpConv.Process(stereoIn.data(), 480, outFrames);
+    assert(outFrames >= 158 && outFrames <= 162);
+    assert(std::fabs(monoOut2[10] - 0.5f) < 0.02f);
+
+    // 2. RingBuffer Overrun tracking (minimum capacity is 256)
+    LockFreeRingBuffer smallRb;
+    smallRb.Resize(64);
+    std::vector<float> flood(512, 1.0f);
+    const std::size_t pushed = smallRb.Push(flood.data(), flood.size());
+    assert(pushed < flood.size());
+    assert(smallRb.Overruns() >= 1);
+
+    // 3. C ABI struct & enum checks matching AudioEngineInterop.cs
+    assert(SCAM_CAPTURE_PASSTHROUGH_MON == 3);
+    ScamEngineConfig cfg{};
+    cfg.passthroughMonitorOnly = 1;
+    assert(sizeof(cfg.inputDeviceId) == 256 * sizeof(wchar_t));
+    assert(sizeof(cfg.outputDeviceId) == 256 * sizeof(wchar_t));
+    assert(sizeof(cfg.a2dpSourceHint) == 128 * sizeof(wchar_t));
+    assert(sizeof(cfg.loopbackFallbackEndpointId) == 256 * sizeof(wchar_t));
+
+    ScamA2dpSessionProbe probe{};
+    assert(sizeof(probe.hostRenderEndpointId) == 256 * sizeof(wchar_t));
+
+    std::cout << "[PASS] TestDownmixOverrunAndAbiContracts\n";
+}
+
 } // namespace
 
 int main() {
@@ -238,6 +281,7 @@ int main() {
     TestAudioConverterResampling();
     TestPcmConversionsAndPeaks();
     TestLatencyTrackerSeparation();
+    TestDownmixOverrunAndAbiContracts();
     std::cout << "All ScamBluetooth C++20 AudioEngine tests PASSED.\n";
     return 0;
 }

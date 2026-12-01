@@ -17,6 +17,7 @@ if(WIN32)
     add_library(ScamBluetooth.AudioEngine SHARED
         src/wasapi_device_enumerator.cpp
         src/process_loopback_capture.cpp
+        src/a2dp_session_resolver.cpp
         src/wasapi_audio_router.cpp
         src/engine_exports.cpp
     )

@@ -17,6 +17,11 @@ public struct ScamEngineConfigNative
     public uint PreferExclusiveMode;
     public int InputTransportKind;
     public int OutputTransportKind;
+    public uint PassthroughMonitorOnly;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+    public string A2dpSourceHint;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+    public string LoopbackFallbackEndpointId;
 }
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -43,6 +48,9 @@ public struct ScamEngineTelemetryNative
     public ulong OverrunCount;
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
     public string StatusMessage;
+    public int CaptureModeKind;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+    public string ActiveSessionInfo;
 }
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -58,6 +66,22 @@ public struct ScamEndpointInfoNative
     public ushort Channels;
     public byte IsActive;
     public byte IsDefault;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct ScamA2dpSessionProbeNative
+{
+    public byte FoundSession;
+    public byte IsAudioActive;
+    public byte ProcessLoopbackSupported;
+    public byte Reserved;
+    public uint SessionProcessId;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+    public string HostRenderEndpointId;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+    public string HostRenderFriendlyName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+    public string SessionDisplayName;
 }
 
 [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -88,6 +112,12 @@ public static class AudioEngineInterop
         [Out] ScamEndpointInfoNative[] outArray,
         int maxCount,
         out int outCount);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+    public static extern int scam_engine_probe_a2dp_session(
+        IntPtr handle,
+        string? sourceNameHint,
+        out ScamA2dpSessionProbeNative outProbe);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     public static extern int scam_engine_register_device_callback(

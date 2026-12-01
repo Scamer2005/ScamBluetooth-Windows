@@ -13,7 +13,7 @@ namespace ScamBluetooth.Service;
 
 /// <summary>
 /// Session-0 Windows Service responsible for privileged system supervision:
-/// - Monitors ScamBluetooth.SysVAD PnP driver presence
+/// - Monitors ScamBluetooth.SysVAD PnP root device presence, Problem Codes (e.g. Code 52), and Test-Signing state
 /// - Monitors Windows Bluetooth Audio Gateway Service (BTAGService)
 /// - Detects interactive AudioHost availability without violating Windows Session-0 Audio Isolation
 /// </summary>
@@ -55,18 +55,27 @@ public sealed class ScamBluetoothWorker : BackgroundService
         {
             try
             {
-                bool driverFound = CheckSysVadDriverPresent();
+                var driverProbe = ProbeSysVadDriver();
                 bool btagRunning = CheckWindowsServiceRunning("BTAGService");
                 bool audioHostRunning = Process.GetProcessesByName("ScamBluetooth.AudioHost").Length > 0;
 
-                string statusMsg = driverFound
-                    ? (audioHostRunning ? "Dienst, SysVAD-Treiber und Session-Audio-Host aktiv." : "Dienst und Treiber aktiv; warte auf Benutzersitzung.")
-                    : "SysVAD-Treiber (ROOT\\ScamBluetoothAudio) nicht erkannt oder nicht geladen.";
+                string statusMsg = driverProbe.DriverStarted
+                    ? (audioHostRunning
+                        ? "Dienst, SysVAD-Treiber und Session-Audio-Host aktiv."
+                        : "Dienst und Treiber aktiv; warte auf Benutzersitzung.")
+                    : driverProbe.RootDevicePresent && driverProbe.ProblemCode == 52
+                        ? "SysVAD-Root-Gerät vorhanden, aber Treibersignatur blockiert (Code 52 / Test-Signing aus)."
+                        : !string.IsNullOrWhiteSpace(driverProbe.Message)
+                            ? driverProbe.Message
+                            : "SysVAD-Treiber (ROOT\\ScamBluetoothAudio) nicht erkannt oder nicht geladen.";
 
                 _latestHealth = new ServiceHealthReport
                 {
                     ServiceActive = true,
-                    DriverInstalled = driverFound,
+                    DriverInstalled = driverProbe.DriverStarted,
+                    RootDevicePresent = driverProbe.RootDevicePresent,
+                    PnpProblemCode = driverProbe.ProblemCode,
+                    TestSigningEnabled = driverProbe.TestSigningEnabled,
                     BluetoothGatewayServiceRunning = btagRunning,
                     AudioHostProcessDetected = audioHostRunning,
                     Message = statusMsg
@@ -155,8 +164,55 @@ public sealed class ScamBluetoothWorker : BackgroundService
         }
     }
 
-    private static bool CheckSysVadDriverPresent()
+    private sealed class DriverSetupProbeDto
     {
+        public bool RootDevicePresent { get; set; }
+        public bool DriverStarted { get; set; }
+        public uint ProblemCode { get; set; }
+        public bool TestSigningEnabled { get; set; }
+        public string Message { get; set; } = string.Empty;
+    }
+
+    private static DriverSetupProbeDto ProbeSysVadDriver()
+    {
+        // Preferred: query native SetupAPI helper shipped next to Service or in parent install directory
+        try
+        {
+            var candidates = new[]
+            {
+                Path.Combine(AppContext.BaseDirectory, "ScamBluetooth.DriverSetup.exe"),
+                Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "ScamBluetooth.DriverSetup.exe"))
+            };
+
+            var setupExe = candidates.FirstOrDefault(File.Exists);
+            if (setupExe is not null)
+            {
+                using var proc = Process.Start(new ProcessStartInfo
+                {
+                    FileName = setupExe,
+                    Arguments = "--status",
+                    RedirectStandardOutput = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = AppContext.BaseDirectory
+                });
+                if (proc is not null)
+                {
+                    var json = proc.StandardOutput.ReadToEnd();
+                    proc.WaitForExit(3000);
+                    if (!string.IsNullOrWhiteSpace(json))
+                    {
+                        var dto = JsonSerializer.Deserialize<DriverSetupProbeDto>(json.Trim(), JsonOptions);
+                        if (dto is not null) return dto;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to pnputil below
+        }
+
         try
         {
             var pnputilPath = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
@@ -174,14 +230,20 @@ public sealed class ScamBluetoothWorker : BackgroundService
                 CreateNoWindow = true,
                 WorkingDirectory = AppContext.BaseDirectory
             });
-            if (proc is null) return false;
+            if (proc is null) return new DriverSetupProbeDto();
             var output = proc.StandardOutput.ReadToEnd();
             proc.WaitForExit(3000);
-            return output.Contains("ScamBluetooth", StringComparison.OrdinalIgnoreCase);
+            bool found = output.Contains("ScamBluetooth", StringComparison.OrdinalIgnoreCase);
+            return new DriverSetupProbeDto
+            {
+                RootDevicePresent = found,
+                DriverStarted = found,
+                Message = found ? "SysVAD-Treiber über PnPUtil erkannt." : "SysVAD-Treiber nicht geladen."
+            };
         }
         catch
         {
-            return false;
+            return new DriverSetupProbeDto();
         }
     }
 

@@ -44,6 +44,13 @@ enum ScamTransportKind : int32_t {
     SCAM_TRANSPORT_A2DP_SINK_LOOPBACK  = 5
 };
 
+enum ScamCaptureModeKind : int32_t {
+    SCAM_CAPTURE_DIRECT_ENDPOINT    = 0,
+    SCAM_CAPTURE_PROCESS_LOOPBACK   = 1,
+    SCAM_CAPTURE_ENDPOINT_LOOPBACK  = 2,
+    SCAM_CAPTURE_PASSTHROUGH_MON    = 3
+};
+
 struct ScamEngineConfig {
     int32_t  mode;
     wchar_t  inputDeviceId[256];
@@ -55,6 +62,9 @@ struct ScamEngineConfig {
     uint32_t preferExclusiveMode;
     int32_t  inputTransportKind;
     int32_t  outputTransportKind;
+    uint32_t passthroughMonitorOnly;
+    wchar_t  a2dpSourceHint[128];
+    wchar_t  loopbackFallbackEndpointId[256];
 };
 
 struct ScamEngineTelemetry {
@@ -78,6 +88,8 @@ struct ScamEngineTelemetry {
     uint64_t underrunCount;
     uint64_t overrunCount;
     wchar_t  statusMessage[256];
+    int32_t  captureModeKind;
+    wchar_t  activeSessionInfo[128];
 };
 
 struct ScamEndpointInfoC {
@@ -89,6 +101,17 @@ struct ScamEndpointInfoC {
     uint16_t channels;
     uint8_t  isActive;
     uint8_t  isDefault;
+};
+
+struct ScamA2dpSessionProbe {
+    uint8_t  foundSession;
+    uint8_t  isAudioActive;
+    uint8_t  processLoopbackSupported;
+    uint8_t  reserved;
+    uint32_t sessionProcessId;
+    wchar_t  hostRenderEndpointId[256];
+    wchar_t  hostRenderFriendlyName[256];
+    wchar_t  sessionDisplayName[256];
 };
 
 typedef void (SCAM_CALL *ScamDeviceChangedCallback)(void* userContext);
@@ -103,6 +126,10 @@ SCAM_API int32_t SCAM_CALL scam_engine_enumerate_endpoints(
     ScamEndpointInfoC* outArray,
     int32_t maxCount,
     int32_t* outCount);
+SCAM_API int32_t SCAM_CALL scam_engine_probe_a2dp_session(
+    void* handle,
+    const wchar_t* sourceNameHint,
+    ScamA2dpSessionProbe* outProbe);
 SCAM_API int32_t SCAM_CALL scam_engine_register_device_callback(
     void* handle,
     ScamDeviceChangedCallback callback,

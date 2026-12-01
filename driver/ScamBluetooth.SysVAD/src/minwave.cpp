@@ -197,6 +197,7 @@ ScamMiniportWaveRTStream::ScamMiniportWaveRTStream(
 
 ScamMiniportWaveRTStream::~ScamMiniportWaveRTStream() {
     SetState(KSSTATE_STOP);
+    KeFlushQueuedDpcs();
     FreeAudioBuffer(dmaMdl_, dmaBufferSize_);
     if (portStream_) { portStream_->Release(); portStream_ = nullptr; }
     if (miniport_) { miniport_->Release(); miniport_ = nullptr; }
@@ -230,6 +231,10 @@ STDMETHODIMP ScamMiniportWaveRTStream::AllocateBufferWithNotification(
     _Out_ PULONG OffsetFromFirstPage,
     _Out_ MEMORY_CACHING_TYPE* CacheType) {
     if (!portStream_ || RequestedSize == 0) return STATUS_INVALID_PARAMETER;
+
+    if (dmaMdl_ || dmaBuffer_) {
+        FreeBufferWithNotification(dmaMdl_, dmaBufferSize_);
+    }
 
     PHYSICAL_ADDRESS low{0};
     PHYSICAL_ADDRESS high{};
@@ -290,8 +295,10 @@ STDMETHODIMP_(VOID) ScamMiniportWaveRTStream::GetHWLatency(_Out_ PKSRTAUDIO_HWLA
 }
 
 STDMETHODIMP ScamMiniportWaveRTStream::GetPosition(_Out_ PKSAUDIO_POSITION Position) {
-    Position->PlayOffset = totalBytesTransferred_;
-    Position->WriteOffset = totalBytesTransferred_;
+    if (!Position) return STATUS_INVALID_PARAMETER;
+    const ULONG pos = (dmaBufferSize_ > 0) ? (currentBytePos_ % dmaBufferSize_) : 0;
+    Position->PlayOffset = pos;
+    Position->WriteOffset = pos;
     return STATUS_SUCCESS;
 }
 
@@ -301,6 +308,9 @@ STDMETHODIMP ScamMiniportWaveRTStream::SetFormat(_In_ PKSDATAFORMAT DataFormat) 
         const auto* wf = reinterpret_cast<const KSDATAFORMAT_WAVEFORMATEX*>(DataFormat);
         if (wf->WaveFormatEx.nAvgBytesPerSec > 0) {
             bytesPerSecond_ = wf->WaveFormatEx.nAvgBytesPerSec;
+        }
+        if (wf->WaveFormatEx.nBlockAlign > 0) {
+            blockAlign_ = wf->WaveFormatEx.nBlockAlign;
         }
     }
     return STATUS_SUCCESS;
@@ -346,6 +356,11 @@ STDMETHODIMP ScamMiniportWaveRTStream::SetState(_In_ KSSTATE State) {
         }
     }
 
+    if (State == KSSTATE_STOP) {
+        currentBytePos_ = 0;
+        totalBytesTransferred_ = 0;
+    }
+
     state_ = State;
     return STATUS_SUCCESS;
 }
@@ -360,10 +375,13 @@ VOID ScamMiniportWaveRTStream::DpcRoutine(PKDPC, PVOID DeferredContext, PVOID, P
 void ScamMiniportWaveRTStream::ProcessTimerTick() {
     if (!dmaBuffer_ || dmaBufferSize_ == 0 || !miniport_) return;
 
-    // 5 ms chunk in bytes
+    // 5 ms chunk in bytes, aligned cleanly to nBlockAlign
+    const ULONG align = (blockAlign_ > 0) ? blockAlign_ : 8;
     ULONG stepBytes = (bytesPerSecond_ * 5) / 1000;
-    if (stepBytes == 0) stepBytes = 64;
-    if (stepBytes > dmaBufferSize_) stepBytes = dmaBufferSize_;
+    stepBytes = (stepBytes / align) * align;
+    if (stepBytes == 0) stepBytes = align;
+    if (stepBytes > dmaBufferSize_) stepBytes = (dmaBufferSize_ / align) * align;
+    if (stepBytes == 0) return;
 
     const ULONG first = min(stepBytes, dmaBufferSize_ - currentBytePos_);
     const ULONG second = stepBytes - first;

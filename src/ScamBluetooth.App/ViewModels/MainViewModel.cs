@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using ScamBluetooth.Core.Ipc;
 using ScamBluetooth.Core.Models;
@@ -51,6 +52,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private string _driverStatusText = "SysVAD-Treiber: Prüfe...";
     public string DriverStatusText { get => _driverStatusText; private set => SetField(ref _driverStatusText, value); }
+
+    private string _driverBadgeText = "Prüfe PnP- & Test-Signatur-Status...";
+    public string DriverBadgeText { get => _driverBadgeText; private set => SetField(ref _driverBadgeText, value); }
 
     private bool _isDriverReady;
     public bool IsDriverReady { get => _isDriverReady; private set => SetField(ref _isDriverReady, value); }
@@ -130,6 +134,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _streamStateLabel = "Gestoppt";
     public string StreamStateLabel { get => _streamStateLabel; private set => SetField(ref _streamStateLabel, value); }
 
+    private string _captureModeSummary = "Direkter WASAPI-Endpunkt";
+    public string CaptureModeSummary { get => _captureModeSummary; private set => SetField(ref _captureModeSummary, value); }
+
     private string _measuredLatencyText = "0.0 ms [Gemessen]";
     public string MeasuredLatencyText { get => _measuredLatencyText; private set => SetField(ref _measuredLatencyText, value); }
 
@@ -146,8 +153,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _virtualSpeakerEnabled = true;
     public bool VirtualSpeakerEnabled { get => _virtualSpeakerEnabled; private set => SetField(ref _virtualSpeakerEnabled, value); }
 
+    private bool _isVirtualSpeakerConnected;
+    public bool IsVirtualSpeakerConnected { get => _isVirtualSpeakerConnected; private set => SetField(ref _isVirtualSpeakerConnected, value); }
+
     private string _virtualSpeakerStatusText = "Initialisiere A2DP Sink...";
     public string VirtualSpeakerStatusText { get => _virtualSpeakerStatusText; private set => SetField(ref _virtualSpeakerStatusText, value); }
+
+    private string _virtualSpeakerRequirementsText = "Prüfe Windows-Build & Bluetooth-Adapter...";
+    public string VirtualSpeakerRequirementsText { get => _virtualSpeakerRequirementsText; private set => SetField(ref _virtualSpeakerRequirementsText, value); }
 
     private string _virtualMicStatusText = "Plattformbedingt nicht verfügbar (Windows HFP-Restriktion)";
     public string VirtualMicStatusText { get => _virtualMicStatusText; private set => SetField(ref _virtualMicStatusText, value); }
@@ -291,6 +304,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public async Task ToggleVirtualSpeakerAsync(bool enabled)
     {
+        if (enabled == VirtualSpeakerEnabled) return;
         try
         {
             var resp = await NamedPipeClientHelper.SendAudioHostAsync(new IpcRequest
@@ -306,15 +320,41 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    public async Task ConnectSourceToSpeakerAsync(string bluetoothDeviceId)
+    public async Task DisconnectVirtualSpeakerAsync()
     {
         try
         {
             var resp = await NamedPipeClientHelper.SendAudioHostAsync(new IpcRequest
             {
-                Command = IpcCommandType.ConnectA2dpSource,
-                TargetBluetoothDeviceId = bluetoothDeviceId
+                Command = IpcCommandType.DisconnectA2dpSource
             });
+            if (resp.Snapshot is not null) ApplySnapshot(resp.Snapshot);
+        }
+        catch (Exception ex)
+        {
+            AlertMessage = ex.Message;
+        }
+    }
+
+    public async Task ToggleA2dpByDeviceIdAsync(string deviceId)
+    {
+        try
+        {
+            var device = ExternalBluetoothDevices.FirstOrDefault(d => d.DeviceId == deviceId);
+            bool shouldDisconnect = device?.IsA2dpSinkOpened == true;
+            string targetId = device?.A2dpSinkConnectionId
+                ?? (!string.IsNullOrWhiteSpace(device?.BluetoothAddress) ? device.BluetoothAddress : deviceId);
+
+            var resp = await NamedPipeClientHelper.SendAudioHostAsync(new IpcRequest
+            {
+                Command = shouldDisconnect ? IpcCommandType.DisconnectA2dpSource : IpcCommandType.ConnectA2dpSource,
+                TargetBluetoothDeviceId = targetId
+            });
+
+            if (!resp.Success && !string.IsNullOrWhiteSpace(resp.ErrorMessage))
+            {
+                AlertMessage = resp.ErrorMessage;
+            }
             if (resp.Snapshot is not null) ApplySnapshot(resp.Snapshot);
         }
         catch (Exception ex)
@@ -336,6 +376,41 @@ public sealed class MainViewModel : INotifyPropertyChanged
         catch (Exception ex)
         {
             AlertMessage = ex.Message;
+        }
+    }
+
+    public async Task RunDriverSetupAsync()
+    {
+        try
+        {
+            var baseDir = AppContext.BaseDirectory;
+            var setupExe = Path.Combine(baseDir, "ScamBluetooth.DriverSetup.exe");
+            var infPath = Path.Combine(baseDir, "Drivers", "ScamBluetooth.SysVAD.inf");
+
+            if (!File.Exists(setupExe) || !File.Exists(infPath))
+            {
+                AlertMessage = "ScamBluetooth.DriverSetup.exe oder ScamBluetooth.SysVAD.inf im Installationsordner nicht gefunden.";
+                return;
+            }
+
+            var proc = Process.Start(new ProcessStartInfo
+            {
+                FileName = setupExe,
+                Arguments = $"--install \"{infPath}\"",
+                UseShellExecute = true,
+                Verb = "runas"
+            });
+
+            if (proc is not null)
+            {
+                await proc.WaitForExitAsync();
+            }
+
+            await RefreshDevicesAsync();
+        }
+        catch (Exception ex)
+        {
+            AlertMessage = $"Treiber-Setup konnte nicht gestartet werden: {ex.Message}";
         }
     }
 
@@ -378,17 +453,29 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         IsDriverReady = snap.VirtualDriver.IsDriverInstalled;
         DriverStatusText = snap.VirtualDriver.DiagnosticMessage;
-        ScamInputStatus = snap.VirtualDriver.IsScamInputPresent ? "Aktiv (Render-Endpunkt bereit)" : "Nicht gefunden (Treiber installieren)";
-        ScamOutputStatus = snap.VirtualDriver.IsScamOutputPresent ? "Aktiv (Capture-Endpunkt bereit)" : "Nicht gefunden (Treiber installieren)";
+        DriverBadgeText = snap.VirtualDriver.IsDriverInstalled
+            ? "SysVAD Aktiv"
+            : snap.VirtualDriver.PnpProblemCode == 52
+                ? "Code 52 · Test-Signatur prüfen"
+                : snap.VirtualDriver.IsRootDeviceCreated
+                    ? $"PnP Code {snap.VirtualDriver.PnpProblemCode}"
+                    : "Root-Gerät ausstehend";
+        ScamInputStatus = snap.VirtualDriver.IsScamInputPresent ? "Aktiv (Render-Endpunkt bereit)" : "Nicht gefunden (Treiber/Test-Signatur erforderlich)";
+        ScamOutputStatus = snap.VirtualDriver.IsScamOutputPresent ? "Aktiv (Capture-Endpunkt bereit)" : "Nicht gefunden (Treiber/Test-Signatur erforderlich)";
 
         VirtualSpeakerEnabled = snap.VirtualSpeaker.IsEnabled;
+        IsVirtualSpeakerConnected = snap.VirtualSpeaker.IsReceivingAudio;
         VirtualSpeakerStatusText = snap.VirtualSpeaker.ConnectionStateLabel;
+        VirtualSpeakerRequirementsText = snap.VirtualSpeaker.RequirementsSummary;
         VirtualMicStatusText = snap.VirtualMicrophone.StatusLabel;
         VirtualMicReasonText = snap.VirtualMicrophone.TechnicalLimitationReason;
 
         var tel = snap.Telemetry;
         IsStreaming = tel.State is StreamState.Running or StreamState.Starting;
         StreamStateLabel = tel.StatusMessage;
+        CaptureModeSummary = string.IsNullOrWhiteSpace(tel.ActiveSessionInfo)
+            ? tel.CaptureModeLabel
+            : $"{tel.CaptureModeLabel} · {tel.ActiveSessionInfo}";
         MeasuredLatencyText = $"{tel.MeasuredEngineLatencyMs:0.0} ms [Gemessen] (Buffer: {tel.MeasuredBufferLatencyMs:0.0} ms)";
         EstimatedBtLatencyText = tel.EstimatedBluetoothLatencyMs > 0
             ? $"~{tel.EstimatedBluetoothLatencyMs:0.0} ms [BT Codec Geschätzt]"
@@ -403,7 +490,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         AlertMessage = snap.ActiveAlertMessage;
 
-        // Refresh Endpoint Lists cleanly without firing redundant IPC loops
         _suppressSelectionEvents = true;
         try
         {

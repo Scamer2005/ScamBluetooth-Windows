@@ -60,6 +60,15 @@ SCAM_API int32_t SCAM_CALL scam_engine_enumerate_endpoints(
     return router->EnumerateEndpoints(outArray, maxCount, outCount);
 }
 
+SCAM_API int32_t SCAM_CALL scam_engine_probe_a2dp_session(
+    void* handle,
+    const wchar_t* sourceNameHint,
+    ScamA2dpSessionProbe* outProbe) {
+    if (!handle || !outProbe) return E_INVALIDARG;
+    auto* router = static_cast<scam::audio::WasapiAudioRouter*>(handle);
+    return router->ProbeA2dpSession(sourceNameHint, *outProbe);
+}
+
 SCAM_API int32_t SCAM_CALL scam_engine_register_device_callback(
     void* handle,
     ScamDeviceChangedCallback callback,
