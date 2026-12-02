@@ -39,6 +39,7 @@ public:
     void RegisterDeviceCallback(ScamDeviceChangedCallback callback, void* userContext);
 
 private:
+    HRESULT StopLocked();
     void CaptureThreadProc();
     void RenderThreadProc();
     void SetStatusMessage(const wchar_t* msg);

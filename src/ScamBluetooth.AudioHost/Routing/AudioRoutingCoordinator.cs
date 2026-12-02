@@ -9,23 +9,32 @@ namespace ScamBluetooth.AudioHost.Routing;
 
 public sealed class AudioRoutingCoordinator : IDisposable
 {
+    private static readonly TimeSpan EndpointRefreshFallbackInterval = TimeSpan.FromSeconds(10);
+
     private readonly SettingsStore _settingsStore;
     private readonly BluetoothDeviceManager _btManager;
     private readonly A2dpSinkHost _a2dpSinkHost;
     private readonly object _engineLock = new();
+    private readonly object _endpointRefreshLock = new();
+    private readonly object _recoveryLock = new();
+    private readonly SemaphoreSlim _healthRefreshGate = new(1, 1);
 
     private IntPtr _engineHandle = IntPtr.Zero;
     private ScamDeviceChangedCallbackNative? _deviceChangedCallback;
     private AppSettings _settings;
-    private IReadOnlyList<AudioEndpointInfo> _cachedEndpoints = Array.Empty<AudioEndpointInfo>();
+    private volatile IReadOnlyList<AudioEndpointInfo> _cachedEndpoints = Array.Empty<AudioEndpointInfo>();
 
-    private bool _userWantsStreaming;
-    private string? _activeAlertMessage;
-    private bool _activeAlertIsError;
+    private volatile bool _endpointsDirty = true;
+    private DateTimeOffset _lastEndpointRefresh = DateTimeOffset.MinValue;
+    private int _deviceRefreshScheduled;
+
+    private volatile bool _userWantsStreaming;
+    private volatile string? _activeAlertMessage;
+    private volatile bool _activeAlertIsError;
     private CancellationTokenSource? _recoveryCts;
     private ServiceHealthReport? _lastServiceHealth;
     private DateTimeOffset _lastServiceHealthQuery = DateTimeOffset.MinValue;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public event Action? StateUpdated;
 
@@ -36,8 +45,8 @@ public sealed class AudioRoutingCoordinator : IDisposable
         _btManager = new BluetoothDeviceManager();
         _a2dpSinkHost = new A2dpSinkHost();
 
-        _btManager.DevicesChanged += OnDevicesOrBluetoothChanged;
-        _a2dpSinkHost.StateChanged += OnDevicesOrBluetoothChanged;
+        _btManager.DevicesChanged += ScheduleCoalescedDeviceRefresh;
+        _a2dpSinkHost.StateChanged += ScheduleCoalescedDeviceRefresh;
         _a2dpSinkHost.UnexpectedSourceDisconnected += OnA2dpSourceDisconnected;
     }
 
@@ -51,10 +60,11 @@ public sealed class AudioRoutingCoordinator : IDisposable
             return;
         }
 
-        _deviceChangedCallback = _ => OnDevicesOrBluetoothChanged();
+        // Never execute WASAPI calls synchronously inside MMDevAPI's notification callback thread
+        _deviceChangedCallback = _ => ScheduleCoalescedDeviceRefresh();
         AudioEngineInterop.scam_engine_register_device_callback(_engineHandle, _deviceChangedCallback, IntPtr.Zero);
 
-        RefreshEndpoints();
+        RefreshEndpoints(force: true);
         _btManager.Start();
         await _a2dpSinkHost.SetEnabledAsync(_settings.EnableScamBluetoothSpeaker);
         ApplyAutoStartRegistry(_settings.AutoStartWithWindows);
@@ -64,6 +74,11 @@ public sealed class AudioRoutingCoordinator : IDisposable
 
     public async Task<IpcResponse> HandleCommandAsync(IpcRequest req)
     {
+        if (_disposed)
+        {
+            return new IpcResponse { Success = false, ErrorMessage = "AudioHost wird beendet." };
+        }
+
         switch (req.Command)
         {
             case IpcCommandType.GetStatusSnapshot:
@@ -104,6 +119,7 @@ public sealed class AudioRoutingCoordinator : IDisposable
 
             case IpcCommandType.ConnectA2dpSource when !string.IsNullOrWhiteSpace(req.TargetBluetoothDeviceId):
                 var (connOk, connErr) = await _a2dpSinkHost.ConnectSourceAsync(req.TargetBluetoothDeviceId);
+                _endpointsDirty = true;
                 return new IpcResponse
                 {
                     Success = connOk,
@@ -113,6 +129,7 @@ public sealed class AudioRoutingCoordinator : IDisposable
 
             case IpcCommandType.DisconnectA2dpSource:
                 await _a2dpSinkHost.DisconnectSourceAsync(req.TargetBluetoothDeviceId);
+                _endpointsDirty = true;
                 return new IpcResponse { Success = true, Snapshot = BuildSnapshot() };
 
             case IpcCommandType.UpdateAudioSettings when req.UpdatedSettings is not null:
@@ -120,7 +137,7 @@ public sealed class AudioRoutingCoordinator : IDisposable
                 return new IpcResponse { Success = true, Snapshot = BuildSnapshot() };
 
             case IpcCommandType.RefreshDevices:
-                RefreshEndpoints();
+                RefreshEndpoints(force: true);
                 await _btManager.RefreshAllAsync();
                 await _a2dpSinkHost.RefreshAsync();
                 await RefreshServiceHealthAsync(force: true);
@@ -133,7 +150,7 @@ public sealed class AudioRoutingCoordinator : IDisposable
 
     public void SetOperatingMode(OperatingMode mode)
     {
-        if (_settings.LastMode == mode) return;
+        if (_disposed || _settings.LastMode == mode) return;
         bool wasRunning = _userWantsStreaming;
         StopRouting(userInitiated: false);
 
@@ -146,11 +163,12 @@ public sealed class AudioRoutingCoordinator : IDisposable
         {
             StartRouting();
         }
-        StateUpdated?.Invoke();
+        RaiseStateUpdated();
     }
 
     public void SelectEndpoints(string? inputId, string? outputId)
     {
+        if (_disposed) return;
         var pref = _settings.ModePreferences[_settings.LastMode];
         if (inputId is not null) pref.PreferredInputId = inputId;
         if (outputId is not null) pref.PreferredOutputId = outputId;
@@ -160,28 +178,34 @@ public sealed class AudioRoutingCoordinator : IDisposable
         {
             StartRouting();
         }
-        StateUpdated?.Invoke();
+        RaiseStateUpdated();
     }
 
     public (bool ok, string? error) StartRouting()
     {
+        if (_disposed)
+        {
+            return (false, "AudioHost wird beendet.");
+        }
+
         lock (_engineLock)
         {
-            if (_engineHandle == IntPtr.Zero)
+            if (_disposed || _engineHandle == IntPtr.Zero)
             {
                 return (false, "Audio-Engine nicht initialisiert.");
             }
 
-            RefreshEndpoints();
+            RefreshEndpoints(force: true);
+            var endpoints = _cachedEndpoints;
             var mode = _settings.LastMode;
             var pref = _settings.ModePreferences[mode];
             var speakerStatus = _a2dpSinkHost.GetSpeakerStatus();
 
-            var validInputs = ModeCapabilityFilter.GetValidInputs(mode, _cachedEndpoints, speakerStatus);
+            var validInputs = ModeCapabilityFilter.GetValidInputs(mode, endpoints, speakerStatus);
             var selectedInput = validInputs.FirstOrDefault(e => e.Id == pref.PreferredInputId)
                              ?? validInputs.FirstOrDefault();
 
-            var validOutputs = ModeCapabilityFilter.GetValidOutputs(mode, _cachedEndpoints, selectedInput?.Id);
+            var validOutputs = ModeCapabilityFilter.GetValidOutputs(mode, endpoints, selectedInput?.Id);
             var selectedOutput = validOutputs.FirstOrDefault(e => e.Id == pref.PreferredOutputId)
                               ?? validOutputs.FirstOrDefault();
 
@@ -260,14 +284,14 @@ public sealed class AudioRoutingCoordinator : IDisposable
 
     public void StopRouting(bool userInitiated)
     {
+        if (userInitiated)
+        {
+            _userWantsStreaming = false;
+            CancelRecovery();
+        }
+
         lock (_engineLock)
         {
-            if (userInitiated)
-            {
-                _userWantsStreaming = false;
-                _recoveryCts?.Cancel();
-            }
-
             if (_engineHandle != IntPtr.Zero)
             {
                 AudioEngineInterop.scam_engine_stop(_engineHandle);
@@ -277,20 +301,26 @@ public sealed class AudioRoutingCoordinator : IDisposable
 
     public HostStatusSnapshot BuildSnapshot()
     {
-        RefreshEndpoints();
+        if (!_disposed)
+        {
+            RefreshEndpoints(force: false);
+        }
+
+        var endpoints = _cachedEndpoints;
         var telemetry = ReadTelemetry();
         var speaker = _a2dpSinkHost.GetSpeakerStatus();
         var mic = A2dpSinkHost.GetMicrophoneStatus();
 
         var mode = _settings.LastMode;
         var pref = _settings.ModePreferences[mode];
-        var scamIn = _cachedEndpoints.FirstOrDefault(e => e.TransportKind == TransportKind.VirtualScamInput);
-        var scamOut = _cachedEndpoints.FirstOrDefault(e => e.TransportKind == TransportKind.VirtualScamOutput);
+        var scamIn = endpoints.FirstOrDefault(e => e.TransportKind == TransportKind.VirtualScamInput);
+        var scamOut = endpoints.FirstOrDefault(e => e.TransportKind == TransportKind.VirtualScamOutput);
 
-        bool serviceActive = _lastServiceHealth?.ServiceActive ?? false;
-        bool rootCreated = _lastServiceHealth?.RootDevicePresent ?? (scamIn is not null || scamOut is not null);
-        uint pnpProblem = _lastServiceHealth?.PnpProblemCode ?? 0;
-        bool testSigning = _lastServiceHealth?.TestSigningEnabled ?? false;
+        var serviceHealth = _lastServiceHealth;
+        bool serviceActive = serviceHealth?.ServiceActive ?? false;
+        bool rootCreated = serviceHealth?.RootDevicePresent ?? (scamIn is not null || scamOut is not null);
+        uint pnpProblem = serviceHealth?.PnpProblemCode ?? 0;
+        bool testSigning = serviceHealth?.TestSigningEnabled ?? false;
 
         string driverDiag;
         if (scamIn is not null && scamOut is not null)
@@ -303,9 +333,9 @@ public sealed class AudioRoutingCoordinator : IDisposable
                 ? "Root-Gerät vorhanden, Code 52 (Zertifikat nicht vertrauenswürdig oder Neustart ausstehend)."
                 : "Root-Gerät vorhanden, aber Windows Test-Signatur-Modus ist aus (Code 52).";
         }
-        else if (!string.IsNullOrWhiteSpace(_lastServiceHealth?.Message) && serviceActive)
+        else if (!string.IsNullOrWhiteSpace(serviceHealth?.Message) && serviceActive)
         {
-            driverDiag = _lastServiceHealth.Message;
+            driverDiag = serviceHealth.Message;
         }
         else
         {
@@ -345,11 +375,11 @@ public sealed class AudioRoutingCoordinator : IDisposable
 
         return new HostStatusSnapshot(
             serviceActive,
-            true,
+            !_disposed,
             mode,
             pref.PreferredInputId,
             pref.PreferredOutputId,
-            _cachedEndpoints,
+            endpoints,
             enrichedDevices,
             speaker,
             mic,
@@ -361,48 +391,91 @@ public sealed class AudioRoutingCoordinator : IDisposable
 
     private async Task RefreshServiceHealthAsync(bool force)
     {
+        if (_disposed) return;
         if (!force && (DateTimeOffset.UtcNow - _lastServiceHealthQuery) < TimeSpan.FromSeconds(3))
         {
             return;
         }
-        _lastServiceHealthQuery = DateTimeOffset.UtcNow;
-        var health = await NamedPipeClientHelper.QueryServiceHealthAsync();
-        if (health is not null)
+
+        if (!await _healthRefreshGate.WaitAsync(0))
         {
-            _lastServiceHealth = health;
+            return;
+        }
+
+        try
+        {
+            if (_disposed) return;
+            if (!force && (DateTimeOffset.UtcNow - _lastServiceHealthQuery) < TimeSpan.FromSeconds(3))
+            {
+                return;
+            }
+
+            _lastServiceHealthQuery = DateTimeOffset.UtcNow;
+            var health = await NamedPipeClientHelper.QueryServiceHealthAsync();
+            if (health is not null)
+            {
+                _lastServiceHealth = health;
+            }
+        }
+        catch
+        {
+            // Named-pipe query to Windows Service is best-effort
+        }
+        finally
+        {
+            try { _healthRefreshGate.Release(); } catch { }
         }
     }
 
-    private void RefreshEndpoints()
+    private void RefreshEndpoints(bool force)
     {
-        if (_engineHandle == IntPtr.Zero) return;
+        if (_disposed || _engineHandle == IntPtr.Zero) return;
 
-        var buffer = new ScamEndpointInfoNative[64];
-        int hr = AudioEngineInterop.scam_engine_enumerate_endpoints(_engineHandle, buffer, buffer.Length, out int count);
-        if (hr < 0) return;
-
-        int safeCount = Math.Min(count, buffer.Length);
-        var list = new List<AudioEndpointInfo>(safeCount);
-        for (int i = 0; i < safeCount; i++)
+        if (!force && !_endpointsDirty &&
+            (DateTimeOffset.UtcNow - _lastEndpointRefresh) < EndpointRefreshFallbackInterval)
         {
-            var raw = buffer[i];
-            list.Add(new AudioEndpointInfo(
-                raw.Id ?? string.Empty,
-                raw.FriendlyName ?? "Unbekannt",
-                (EndpointDirection)raw.Direction,
-                (TransportKind)raw.TransportKind,
-                raw.DefaultSampleRate,
-                raw.Channels,
-                raw.IsActive != 0,
-                raw.IsDefault != 0));
+            return;
         }
 
-        _cachedEndpoints = list;
+        lock (_endpointRefreshLock)
+        {
+            if (_disposed || _engineHandle == IntPtr.Zero) return;
+            if (!force && !_endpointsDirty &&
+                (DateTimeOffset.UtcNow - _lastEndpointRefresh) < EndpointRefreshFallbackInterval)
+            {
+                return;
+            }
+
+            _endpointsDirty = false;
+            _lastEndpointRefresh = DateTimeOffset.UtcNow;
+
+            var buffer = new ScamEndpointInfoNative[64];
+            int hr = AudioEngineInterop.scam_engine_enumerate_endpoints(_engineHandle, buffer, buffer.Length, out int count);
+            if (hr < 0) return;
+
+            int safeCount = Math.Clamp(count, 0, buffer.Length);
+            var list = new List<AudioEndpointInfo>(safeCount);
+            for (int i = 0; i < safeCount; i++)
+            {
+                var raw = buffer[i];
+                list.Add(new AudioEndpointInfo(
+                    raw.Id ?? string.Empty,
+                    raw.FriendlyName ?? "Unbekannt",
+                    (EndpointDirection)raw.Direction,
+                    (TransportKind)raw.TransportKind,
+                    raw.DefaultSampleRate,
+                    raw.Channels,
+                    raw.IsActive != 0,
+                    raw.IsDefault != 0));
+            }
+
+            _cachedEndpoints = list;
+        }
     }
 
     private EngineTelemetrySnapshot ReadTelemetry()
     {
-        if (_engineHandle == IntPtr.Zero)
+        if (_disposed || _engineHandle == IntPtr.Zero)
         {
             return new EngineTelemetrySnapshot(
                 StreamState.Stopped, 0, 48000, 48000, 2, 2, _settings.BufferFrames,
@@ -437,70 +510,135 @@ public sealed class AudioRoutingCoordinator : IDisposable
 
     private void OnA2dpSourceDisconnected(string sourceName)
     {
+        if (_disposed) return;
+        _endpointsDirty = true;
         _activeAlertMessage = $"A2DP-Quelle '{sourceName}' getrennt. Verbindung über 'Bluetooth-Geräte' wiederherstellbar.";
         _activeAlertIsError = true;
-        StateUpdated?.Invoke();
+        RaiseStateUpdated();
     }
 
-    private void OnDevicesOrBluetoothChanged()
+    private void ScheduleCoalescedDeviceRefresh()
     {
-        RefreshEndpoints();
-        if (_userWantsStreaming && _settings.AutoResumeStreamOnReconnect)
+        if (_disposed) return;
+        _endpointsDirty = true;
+
+        if (Interlocked.CompareExchange(ref _deviceRefreshScheduled, 1, 0) != 0)
         {
-            var tel = ReadTelemetry();
-            if (tel.State is StreamState.Error or StreamState.Stopped)
-            {
-                ScheduleAutoRecoveryIfConfigured();
-            }
+            return;
         }
-        StateUpdated?.Invoke();
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(150);
+            }
+            catch
+            {
+                // ignore
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _deviceRefreshScheduled, 0);
+            }
+
+            if (_disposed) return;
+
+            try
+            {
+                RefreshEndpoints(force: true);
+                if (_userWantsStreaming && _settings.AutoResumeStreamOnReconnect)
+                {
+                    var tel = ReadTelemetry();
+                    if (tel.State is StreamState.Error or StreamState.Stopped)
+                    {
+                        ScheduleAutoRecoveryIfConfigured();
+                    }
+                }
+                RaiseStateUpdated();
+            }
+            catch
+            {
+                // Keep coalesced background refresh resilient against transient device removal
+            }
+        });
+    }
+
+    private void CancelRecovery()
+    {
+        lock (_recoveryLock)
+        {
+            try { _recoveryCts?.Cancel(); } catch { }
+            try { _recoveryCts?.Dispose(); } catch { }
+            _recoveryCts = null;
+        }
     }
 
     private void ScheduleAutoRecoveryIfConfigured()
     {
+        if (_disposed) return;
+
         if (_settings.RecoveryPolicy == DisconnectRecoveryPolicy.StopStream)
         {
             _userWantsStreaming = false;
             return;
         }
 
-        if (_recoveryCts is not null && !_recoveryCts.IsCancellationRequested)
+        CancellationToken token;
+        lock (_recoveryLock)
         {
-            return;
-        }
+            if (_disposed) return;
+            if (_recoveryCts is not null && !_recoveryCts.IsCancellationRequested)
+            {
+                return;
+            }
 
-        _recoveryCts?.Dispose();
-        _recoveryCts = new CancellationTokenSource();
-        var token = _recoveryCts.Token;
+            try { _recoveryCts?.Dispose(); } catch { }
+            _recoveryCts = new CancellationTokenSource();
+            token = _recoveryCts.Token;
+        }
 
         _ = Task.Run(async () =>
         {
-            int[] delaysMs = { 750, 1500, 3000, 5000 };
-            foreach (var delay in delaysMs)
+            try
             {
-                if (token.IsCancellationRequested || !_userWantsStreaming) return;
-                await Task.Delay(delay, token);
-
-                var (ok, _) = StartRouting();
-                if (ok)
+                int[] delaysMs = { 750, 1500, 3000, 5000 };
+                foreach (var delay in delaysMs)
                 {
-                    _activeAlertMessage = null;
-                    _activeAlertIsError = false;
-                    StateUpdated?.Invoke();
-                    return;
+                    if (_disposed || token.IsCancellationRequested || !_userWantsStreaming) return;
+                    await Task.Delay(delay, token);
+                    if (_disposed || token.IsCancellationRequested || !_userWantsStreaming) return;
+
+                    var (ok, _) = StartRouting();
+                    if (ok)
+                    {
+                        _activeAlertMessage = null;
+                        _activeAlertIsError = false;
+                        RaiseStateUpdated();
+                        return;
+                    }
+                }
+
+                if (!_disposed && !token.IsCancellationRequested &&
+                    _settings.RecoveryPolicy == DisconnectRecoveryPolicy.FallbackToVirtual)
+                {
+                    var scamOut = _cachedEndpoints.FirstOrDefault(e => e.TransportKind == TransportKind.VirtualScamOutput);
+                    if (scamOut is not null)
+                    {
+                        _settings.ModePreferences[_settings.LastMode].PreferredOutputId = scamOut.Id;
+                        StartRouting();
+                    }
                 }
             }
-
-            if (_settings.RecoveryPolicy == DisconnectRecoveryPolicy.FallbackToVirtual)
+            catch (OperationCanceledException)
             {
-                var scamOut = _cachedEndpoints.FirstOrDefault(e => e.TransportKind == TransportKind.VirtualScamOutput);
-                if (scamOut is not null)
-                {
-                    _settings.ModePreferences[_settings.LastMode].PreferredOutputId = scamOut.Id;
-                    StartRouting();
-                }
+                // Expected when user stops stream or coordinator disposes
             }
-        }, token);
+            catch
+            {
+                // Never propagate unhandled exceptions from background recovery loop
+            }
+        }, CancellationToken.None);
     }
 
     private void ApplyUpdatedSettings(AppSettings updated)
@@ -524,6 +662,18 @@ public sealed class AudioRoutingCoordinator : IDisposable
         if (restartNeeded && _userWantsStreaming)
         {
             StartRouting();
+        }
+    }
+
+    private void RaiseStateUpdated()
+    {
+        try
+        {
+            StateUpdated?.Invoke();
+        }
+        catch
+        {
+            // Subscriber exceptions must not destabilize AudioRoutingCoordinator
         }
     }
 
@@ -558,14 +708,28 @@ public sealed class AudioRoutingCoordinator : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _recoveryCts?.Cancel();
+
+        _btManager.DevicesChanged -= ScheduleCoalescedDeviceRefresh;
+        _a2dpSinkHost.StateChanged -= ScheduleCoalescedDeviceRefresh;
+        _a2dpSinkHost.UnexpectedSourceDisconnected -= OnA2dpSourceDisconnected;
+
+        CancelRecovery();
         StopRouting(userInitiated: true);
+
+        lock (_engineLock)
+        {
+            if (_engineHandle != IntPtr.Zero)
+            {
+                // Unregister native device callback BEFORE destroying router so MMDevAPI cannot call into freed delegate
+                AudioEngineInterop.scam_engine_register_device_callback(_engineHandle, null, IntPtr.Zero);
+                AudioEngineInterop.scam_engine_destroy(_engineHandle);
+                _engineHandle = IntPtr.Zero;
+            }
+            _deviceChangedCallback = null;
+        }
+
         _btManager.Dispose();
         _a2dpSinkHost.Dispose();
-        if (_engineHandle != IntPtr.Zero)
-        {
-            AudioEngineInterop.scam_engine_destroy(_engineHandle);
-            _engineHandle = IntPtr.Zero;
-        }
+        try { _healthRefreshGate.Dispose(); } catch { }
     }
 }

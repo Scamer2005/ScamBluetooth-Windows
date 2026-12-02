@@ -25,7 +25,7 @@ public sealed class A2dpSinkHost : IDisposable
         public string NormalizedMac { get; set; }
         public AudioPlaybackConnection Connection { get; set; }
         public bool IsStarted { get; set; }
-        public bool IsOpened => Connection.State == AudioPlaybackConnectionState.Opened;
+        public volatile bool IsDisposed;
 
         public SinkEntry(string connectionId, string deviceName, string normalizedMac, AudioPlaybackConnection connection)
         {
@@ -34,20 +34,33 @@ public sealed class A2dpSinkHost : IDisposable
             NormalizedMac = normalizedMac;
             Connection = connection;
         }
+
+        public bool SafeIsOpened()
+        {
+            if (IsDisposed) return false;
+            try
+            {
+                return Connection.State == AudioPlaybackConnectionState.Opened;
+            }
+            catch
+            {
+                return false;
+            }
+        }
     }
 
     private readonly ConcurrentDictionary<string, SinkEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
 
     private DeviceWatcher? _watcher;
-    private bool _enabled;
-    private bool _disposed;
-    private bool _userInitiatedClose;
-    private string? _activeSourceDeviceId;
-    private string? _activeSourceName;
-    private string? _lastError;
+    private volatile bool _enabled;
+    private volatile bool _disposed;
+    private volatile bool _userInitiatedClose;
+    private volatile string? _activeSourceDeviceId;
+    private volatile string? _activeSourceName;
+    private volatile string? _lastError;
     private readonly bool _isSupported;
-    private bool _isBluetoothRadioActive = true;
+    private volatile bool _isBluetoothRadioActive = true;
     private Radio? _btRadio;
 
     public event Action? StateChanged;
@@ -63,70 +76,120 @@ public sealed class A2dpSinkHost : IDisposable
 
     public async Task SetEnabledAsync(bool enable)
     {
+        if (_disposed) return;
+
         if (!_isSupported)
         {
             _enabled = false;
             _lastError = "AudioPlaybackConnection erfordert mindestens Windows 10 Version 2004 (Build 19041).";
-            StateChanged?.Invoke();
+            RaiseStateChanged();
             return;
         }
 
         await ProbeBluetoothRadioAsync();
 
-        if (_enabled == enable)
+        try
         {
-            StateChanged?.Invoke();
+            await _lifecycleGate.WaitAsync();
+        }
+        catch (ObjectDisposedException)
+        {
             return;
         }
 
-        _enabled = enable;
-        _lastError = null;
-
-        if (_enabled)
+        try
         {
-            StartWatcher();
+            if (_disposed) return;
+
+            if (_enabled == enable)
+            {
+                return;
+            }
+
+            _enabled = enable;
+            _lastError = null;
+
+            if (_enabled)
+            {
+                StartWatcherCore();
+            }
+            else
+            {
+                StopAllConnectionsCore();
+            }
         }
-        else
+        finally
         {
-            StopAllConnections();
+            ReleaseGateSafely();
         }
 
-        StateChanged?.Invoke();
+        RaiseStateChanged();
     }
 
     public async Task RefreshAsync()
     {
+        if (_disposed) return;
         await ProbeBluetoothRadioAsync();
-        if (!_enabled || !_isSupported) return;
+        if (!_enabled || !_isSupported || _disposed) return;
+
+        try
+        {
+            await _lifecycleGate.WaitAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            await RefreshCoreAsync();
+        }
+        finally
+        {
+            ReleaseGateSafely();
+        }
+
+        RaiseStateChanged();
+    }
+
+    private async Task RefreshCoreAsync()
+    {
+        if (!_enabled || !_isSupported || _disposed) return;
 
         try
         {
             var found = await DeviceInformation.FindAllAsync(AudioPlaybackConnection.GetDeviceSelector());
             foreach (var info in found)
             {
-                await EnsureListenerRegisteredAsync(info);
+                if (_disposed || !_enabled) break;
+                await EnsureListenerRegisteredCoreAsync(info);
             }
         }
         catch (Exception ex)
         {
             _lastError = $"Fehler beim Aktualisieren der A2DP-Sink-Ziele: {ex.Message}";
         }
-        StateChanged?.Invoke();
     }
 
     public async Task<(bool ok, string? error)> ConnectSourceAsync(string deviceIdOrMac)
     {
+        if (_disposed)
+        {
+            return (false, "AudioHost wird beendet.");
+        }
+
         if (!_isSupported)
         {
             _lastError = "AudioPlaybackConnection erfordert mindestens Windows 10 Version 2004 (Build 19041).";
-            StateChanged?.Invoke();
+            RaiseStateChanged();
             return (false, _lastError);
         }
 
         if (!_enabled)
         {
             _lastError = "ScamBluetooth Speaker ist deaktiviert. Bitte zuerst einschalten.";
-            StateChanged?.Invoke();
+            RaiseStateChanged();
             return (false, _lastError);
         }
 
@@ -134,148 +197,204 @@ public sealed class A2dpSinkHost : IDisposable
         if (!_isBluetoothRadioActive)
         {
             _lastError = "Bluetooth-Adapter ist ausgeschaltet oder nicht verfügbar.";
-            StateChanged?.Invoke();
-            return (false, _lastError);
-        }
-
-        var entry = FindMatchingEntry(deviceIdOrMac, preferredName: null);
-        if (entry is null)
-        {
-            await RefreshAsync();
-            entry = FindMatchingEntry(deviceIdOrMac, preferredName: null);
-        }
-
-        if (entry is null)
-        {
-            _lastError = "Kein aktives A2DP-AudioPlaybackConnection-Ziel für dieses Gerät gefunden. Stellen Sie sicher, dass das Gerät in Windows gekoppelt ist.";
-            StateChanged?.Invoke();
+            RaiseStateChanged();
             return (false, _lastError);
         }
 
         try
         {
-            if (!entry.IsStarted)
-            {
-                await entry.Connection.StartAsync();
-                entry.IsStarted = true;
-            }
-
-            if (entry.Connection.State == AudioPlaybackConnectionState.Opened)
-            {
-                _activeSourceDeviceId = entry.ConnectionId;
-                _activeSourceName = entry.DeviceName;
-                _lastError = null;
-                StateChanged?.Invoke();
-                return (true, null);
-            }
-
-            var openResult = await entry.Connection.OpenAsync();
-            if (openResult.Status == AudioPlaybackConnectionOpenResultStatus.Success)
-            {
-                _activeSourceDeviceId = entry.ConnectionId;
-                _activeSourceName = entry.DeviceName;
-                _lastError = null;
-                StateChanged?.Invoke();
-                return (true, null);
-            }
-
-            _lastError = openResult.Status switch
-            {
-                AudioPlaybackConnectionOpenResultStatus.DeniedBySystem =>
-                    $"A2DP-Verbindung durch Windows abgelehnt ({entry.DeviceName}). Möglicherweise sendet das Gerät derzeit kein A2DP oder ist belegt.",
-                AudioPlaybackConnectionOpenResultStatus.RequestTimedOut =>
-                    $"Zeitüberschreitung beim Öffnen der A2DP-Verbindung zu {entry.DeviceName}. Ist Bluetooth auf dem Quellgerät aktiv?",
-                AudioPlaybackConnectionOpenResultStatus.UnknownFailure when openResult.ExtendedError is not null =>
-                    $"A2DP-Sink-Verbindung fehlgeschlagen: {openResult.ExtendedError.Message}",
-                _ => $"A2DP-Sink-Verbindung fehlgeschlagen: {openResult.Status}"
-            };
-            StateChanged?.Invoke();
-            return (false, _lastError);
+            await _lifecycleGate.WaitAsync();
         }
-        catch (Exception ex)
+        catch (ObjectDisposedException)
         {
-            _lastError = $"Fehler beim Öffnen der A2DP-Sink-Verbindung: {ex.Message}";
-            StateChanged?.Invoke();
-            return (false, _lastError);
-        }
-    }
-
-    public async Task DisconnectSourceAsync(string? deviceIdOrMac = null)
-    {
-        SinkEntry? target = string.IsNullOrWhiteSpace(deviceIdOrMac)
-            ? (_activeSourceDeviceId is not null && _entries.TryGetValue(_activeSourceDeviceId, out var active) ? active : null)
-            : FindMatchingEntry(deviceIdOrMac, preferredName: null);
-
-        if (target is null)
-        {
-            _activeSourceDeviceId = null;
-            _activeSourceName = null;
-            StateChanged?.Invoke();
-            return;
+            return (false, "AudioHost wird beendet.");
         }
 
-        _userInitiatedClose = true;
+        (bool ok, string? error) result;
         try
         {
-            var connId = target.ConnectionId;
-            var name = target.DeviceName;
-            var mac = target.NormalizedMac;
-
-            try { target.Connection.Dispose(); } catch { }
-
-            if (_activeSourceDeviceId == connId)
+            if (_disposed || !_enabled)
             {
-                _activeSourceDeviceId = null;
-                _activeSourceName = null;
+                return (false, "ScamBluetooth Speaker ist deaktiviert.");
             }
 
-            // Re-create passive listener right away so the device stays ready ("Nur lauschen")
-            if (_enabled && !_disposed)
+            var entry = FindMatchingEntry(deviceIdOrMac, preferredName: null);
+            if (entry is null)
             {
-                var fresh = AudioPlaybackConnection.TryCreateFromId(connId);
-                if (fresh is not null)
-                {
-                    var newEntry = new SinkEntry(connId, name, mac, fresh);
-                    WireConnectionEvents(newEntry);
-                    _entries[connId] = newEntry;
-                    try
-                    {
-                        await fresh.StartAsync();
-                        newEntry.IsStarted = true;
-                    }
-                    catch (Exception ex)
-                    {
-                        _lastError = ex.Message;
-                    }
-                }
-                else
-                {
-                    _entries.TryRemove(connId, out _);
-                }
+                await RefreshCoreAsync();
+                entry = FindMatchingEntry(deviceIdOrMac, preferredName: null);
+            }
+
+            if (entry is null || entry.IsDisposed)
+            {
+                _lastError = "Kein aktives A2DP-AudioPlaybackConnection-Ziel für dieses Gerät gefunden. Stellen Sie sicher, dass das Gerät in Windows gekoppelt ist.";
+                result = (false, _lastError);
             }
             else
             {
-                _entries.TryRemove(connId, out _);
+                try
+                {
+                    if (!entry.IsStarted)
+                    {
+                        await entry.Connection.StartAsync();
+                        entry.IsStarted = true;
+                    }
+
+                    if (entry.SafeIsOpened())
+                    {
+                        _activeSourceDeviceId = entry.ConnectionId;
+                        _activeSourceName = entry.DeviceName;
+                        _lastError = null;
+                        result = (true, null);
+                    }
+                    else
+                    {
+                        var openResult = await entry.Connection.OpenAsync();
+                        if (openResult.Status == AudioPlaybackConnectionOpenResultStatus.Success)
+                        {
+                            _activeSourceDeviceId = entry.ConnectionId;
+                            _activeSourceName = entry.DeviceName;
+                            _lastError = null;
+                            result = (true, null);
+                        }
+                        else
+                        {
+                            _lastError = openResult.Status switch
+                            {
+                                AudioPlaybackConnectionOpenResultStatus.DeniedBySystem =>
+                                    $"A2DP-Verbindung durch Windows abgelehnt ({entry.DeviceName}). Möglicherweise sendet das Gerät derzeit kein A2DP oder ist belegt.",
+                                AudioPlaybackConnectionOpenResultStatus.RequestTimedOut =>
+                                    $"Zeitüberschreitung beim Öffnen der A2DP-Verbindung zu {entry.DeviceName}. Ist Bluetooth auf dem Quellgerät aktiv?",
+                                AudioPlaybackConnectionOpenResultStatus.UnknownFailure when openResult.ExtendedError is not null =>
+                                    $"A2DP-Sink-Verbindung fehlgeschlagen: {openResult.ExtendedError.Message}",
+                                _ => $"A2DP-Sink-Verbindung fehlgeschlagen: {openResult.Status}"
+                            };
+                            result = (false, _lastError);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _lastError = $"Fehler beim Öffnen der A2DP-Sink-Verbindung: {ex.Message}";
+                    result = (false, _lastError);
+                }
             }
         }
         finally
         {
-            _userInitiatedClose = false;
+            ReleaseGateSafely();
         }
 
-        StateChanged?.Invoke();
+        RaiseStateChanged();
+        return result;
+    }
+
+    public async Task DisconnectSourceAsync(string? deviceIdOrMac = null)
+    {
+        if (_disposed) return;
+
+        try
+        {
+            await _lifecycleGate.WaitAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            SinkEntry? target = string.IsNullOrWhiteSpace(deviceIdOrMac)
+                ? (_activeSourceDeviceId is not null && _entries.TryGetValue(_activeSourceDeviceId, out var active) ? active : null)
+                : FindMatchingEntry(deviceIdOrMac, preferredName: null);
+
+            if (target is null)
+            {
+                _activeSourceDeviceId = null;
+                _activeSourceName = null;
+            }
+            else
+            {
+                _userInitiatedClose = true;
+                try
+                {
+                    var connId = target.ConnectionId;
+                    var name = target.DeviceName;
+                    var mac = target.NormalizedMac;
+
+                    DisposeEntrySafely(target);
+
+                    if (_activeSourceDeviceId == connId)
+                    {
+                        _activeSourceDeviceId = null;
+                        _activeSourceName = null;
+                    }
+
+                    // Re-create passive listener right away so the device stays ready ("Nur lauschen")
+                    if (_enabled && !_disposed)
+                    {
+                        var fresh = AudioPlaybackConnection.TryCreateFromId(connId);
+                        if (fresh is not null)
+                        {
+                            var newEntry = new SinkEntry(connId, name, mac, fresh);
+                            WireConnectionEvents(newEntry);
+                            _entries[connId] = newEntry;
+                            try
+                            {
+                                await fresh.StartAsync();
+                                newEntry.IsStarted = true;
+                            }
+                            catch (Exception ex)
+                            {
+                                _lastError = ex.Message;
+                            }
+                        }
+                        else
+                        {
+                            _entries.TryRemove(connId, out _);
+                        }
+                    }
+                    else
+                    {
+                        _entries.TryRemove(connId, out _);
+                    }
+                }
+                finally
+                {
+                    _userInitiatedClose = false;
+                }
+            }
+        }
+        finally
+        {
+            ReleaseGateSafely();
+        }
+
+        RaiseStateChanged();
     }
 
     public (bool isAvailable, bool isOpened, string? connectionId) GetDeviceSinkState(string bluetoothAddress, string deviceName)
     {
         var match = FindMatchingEntry(bluetoothAddress, deviceName);
-        if (match is null) return (false, false, null);
-        return (match.IsStarted, match.IsOpened, match.ConnectionId);
+        if (match is null || match.IsDisposed) return (false, false, null);
+        return (match.IsStarted, match.SafeIsOpened(), match.ConnectionId);
     }
 
     public VirtualSpeakerStatus GetSpeakerStatus()
     {
-        var openedEntry = _entries.Values.FirstOrDefault(e => e.IsOpened);
+        SinkEntry? openedEntry = null;
+        int listeningCount = 0;
+
+        foreach (var entry in _entries.Values)
+        {
+            if (entry.IsDisposed) continue;
+            if (entry.IsStarted) listeningCount++;
+            if (openedEntry is null && entry.SafeIsOpened())
+            {
+                openedEntry = entry;
+            }
+        }
+
         if (openedEntry is not null)
         {
             _activeSourceDeviceId = openedEntry.ConnectionId;
@@ -283,7 +402,9 @@ public sealed class A2dpSinkHost : IDisposable
         }
 
         bool receiving = openedEntry is not null;
-        int listeningCount = _entries.Values.Count(e => e.IsStarted);
+        string? activeId = _activeSourceDeviceId;
+        string? activeName = _activeSourceName;
+        string? errMsg = _lastError;
 
         string label = !_isSupported
             ? "Nicht unterstützt (OS < Win10 2004 / Build 19041)"
@@ -292,7 +413,7 @@ public sealed class A2dpSinkHost : IDisposable
                 : !_enabled
                     ? "Deaktiviert"
                     : receiving
-                        ? $"Aktiv · Empfängt A2DP von {_activeSourceName ?? "Bluetooth-Quelle"}"
+                        ? $"Aktiv · Empfängt A2DP von {activeName ?? "Bluetooth-Quelle"}"
                         : listeningCount > 0
                             ? $"Lauscht passiv ({listeningCount} Quelle(n) bereit · Öffnen per Klick)"
                             : "Lauscht · Noch keine gekoppelte A2DP-Quelle erkannt";
@@ -309,11 +430,11 @@ public sealed class A2dpSinkHost : IDisposable
             _isBluetoothRadioActive,
             receiving,
             listeningCount,
-            _activeSourceDeviceId,
-            _activeSourceName,
+            activeId,
+            activeName,
             label,
             reqs,
-            _lastError);
+            errMsg);
     }
 
     public static VirtualMicrophoneStatus GetMicrophoneStatus()
@@ -339,11 +460,7 @@ public sealed class A2dpSinkHost : IDisposable
                 if (_btRadio is null)
                 {
                     _btRadio = bt;
-                    _btRadio.StateChanged += (_, _) =>
-                    {
-                        _isBluetoothRadioActive = _btRadio.State == RadioState.On;
-                        StateChanged?.Invoke();
-                    };
+                    _btRadio.StateChanged += OnBluetoothRadioStateChanged;
                 }
                 _isBluetoothRadioActive = bt.State == RadioState.On;
             }
@@ -358,9 +475,23 @@ public sealed class A2dpSinkHost : IDisposable
         }
     }
 
-    private void StartWatcher()
+    private void OnBluetoothRadioStateChanged(Radio sender, object args)
     {
-        if (_watcher is not null) return;
+        try
+        {
+            if (_disposed) return;
+            _isBluetoothRadioActive = sender.State == RadioState.On;
+            RaiseStateChanged();
+        }
+        catch
+        {
+            // Protect WinRT radio callback
+        }
+    }
+
+    private void StartWatcherCore()
+    {
+        if (_watcher is not null || _disposed) return;
         try
         {
             var selector = AudioPlaybackConnection.GetDeviceSelector();
@@ -377,52 +508,74 @@ public sealed class A2dpSinkHost : IDisposable
 
     private async void OnSinkTargetAdded(DeviceWatcher sender, DeviceInformation info)
     {
-        if (_disposed || !_enabled) return;
-        await EnsureListenerRegisteredAsync(info);
-        StateChanged?.Invoke();
+        try
+        {
+            if (_disposed || !_enabled || info is null) return;
+            await EnsureListenerRegisteredAsync(info);
+            RaiseStateChanged();
+        }
+        catch
+        {
+            // Never allow exceptions to escape async void WinRT DeviceWatcher callbacks
+        }
     }
 
     private async Task EnsureListenerRegisteredAsync(DeviceInformation info)
     {
-        await _lifecycleGate.WaitAsync();
+        if (_disposed || !_enabled) return;
+
         try
         {
-            if (_disposed || !_enabled) return;
-            if (_entries.ContainsKey(info.Id))
-            {
-                _entries[info.Id].DeviceName = string.IsNullOrWhiteSpace(info.Name) ? _entries[info.Id].DeviceName : info.Name;
-                return;
-            }
-
-            var connection = AudioPlaybackConnection.TryCreateFromId(info.Id);
-            if (connection is null) return;
-
-            var name = string.IsNullOrWhiteSpace(info.Name) ? "Bluetooth-Audioquelle" : info.Name;
-            var mac = NormalizeMac(info.Id);
-            var entry = new SinkEntry(info.Id, name, mac, connection);
-            WireConnectionEvents(entry);
-
-            // Store entry BEFORE calling StartAsync and keep it alive even while Closed ("Nur lauschen")
-            _entries[info.Id] = entry;
-
-            try
-            {
-                await connection.StartAsync();
-                entry.IsStarted = true;
-                _lastError = null;
-            }
-            catch (Exception ex)
-            {
-                _lastError = $"A2DP-Listener für {name} konnte nicht gestartet werden: {ex.Message}";
-            }
+            await _lifecycleGate.WaitAsync();
         }
-        catch (Exception ex)
+        catch (ObjectDisposedException)
         {
-            _lastError = ex.Message;
+            return;
+        }
+
+        try
+        {
+            await EnsureListenerRegisteredCoreAsync(info);
         }
         finally
         {
-            _lifecycleGate.Release();
+            ReleaseGateSafely();
+        }
+    }
+
+    private async Task EnsureListenerRegisteredCoreAsync(DeviceInformation info)
+    {
+        if (_disposed || !_enabled || string.IsNullOrWhiteSpace(info.Id)) return;
+
+        if (_entries.TryGetValue(info.Id, out var existing) && !existing.IsDisposed)
+        {
+            if (!string.IsNullOrWhiteSpace(info.Name))
+            {
+                existing.DeviceName = info.Name;
+            }
+            return;
+        }
+
+        var connection = AudioPlaybackConnection.TryCreateFromId(info.Id);
+        if (connection is null) return;
+
+        var name = string.IsNullOrWhiteSpace(info.Name) ? "Bluetooth-Audioquelle" : info.Name;
+        var mac = NormalizeMac(info.Id);
+        var entry = new SinkEntry(info.Id, name, mac, connection);
+        WireConnectionEvents(entry);
+
+        // Store entry BEFORE calling StartAsync and keep it alive even while Closed ("Nur lauschen")
+        _entries[info.Id] = entry;
+
+        try
+        {
+            await connection.StartAsync();
+            entry.IsStarted = true;
+            _lastError = null;
+        }
+        catch (Exception ex)
+        {
+            _lastError = $"A2DP-Listener für {name} konnte nicht gestartet werden: {ex.Message}";
         }
     }
 
@@ -430,52 +583,72 @@ public sealed class A2dpSinkHost : IDisposable
     {
         entry.Connection.StateChanged += (s, _) =>
         {
-            if (s.State == AudioPlaybackConnectionState.Opened)
+            try
             {
-                _activeSourceDeviceId = entry.ConnectionId;
-                _activeSourceName = entry.DeviceName;
-                _lastError = null;
-            }
-            else if (s.State == AudioPlaybackConnectionState.Closed && _activeSourceDeviceId == entry.ConnectionId)
-            {
-                var disconnectedName = _activeSourceName ?? entry.DeviceName;
-                _activeSourceDeviceId = null;
-                _activeSourceName = null;
+                if (_disposed || entry.IsDisposed) return;
 
-                if (!_userInitiatedClose && _enabled && !_disposed)
+                var state = s.State;
+                if (state == AudioPlaybackConnectionState.Opened)
                 {
-                    _lastError = $"Bluetooth-Verbindung zu '{disconnectedName}' wurde getrennt.";
-                    UnexpectedSourceDisconnected?.Invoke(disconnectedName);
+                    _activeSourceDeviceId = entry.ConnectionId;
+                    _activeSourceName = entry.DeviceName;
+                    _lastError = null;
                 }
-            }
+                else if (state == AudioPlaybackConnectionState.Closed && _activeSourceDeviceId == entry.ConnectionId)
+                {
+                    var disconnectedName = _activeSourceName ?? entry.DeviceName;
+                    _activeSourceDeviceId = null;
+                    _activeSourceName = null;
 
-            StateChanged?.Invoke();
+                    if (!_userInitiatedClose && _enabled && !_disposed)
+                    {
+                        _lastError = $"Bluetooth-Verbindung zu '{disconnectedName}' wurde getrennt.";
+                        RaiseUnexpectedSourceDisconnected(disconnectedName);
+                    }
+                }
+
+                RaiseStateChanged();
+            }
+            catch
+            {
+                // Connection may be disposing concurrently; ignore transient ObjectDisposedException / COMException
+            }
         };
     }
 
     private void OnSinkTargetRemoved(DeviceWatcher sender, DeviceInformationUpdate update)
     {
-        if (_entries.TryRemove(update.Id, out var entry))
+        try
         {
-            try { entry.Connection.Dispose(); } catch { }
-            if (_activeSourceDeviceId == update.Id)
+            if (_disposed || update is null) return;
+
+            if (_entries.TryRemove(update.Id, out var entry))
             {
-                var name = _activeSourceName ?? entry.DeviceName;
-                _activeSourceDeviceId = null;
-                _activeSourceName = null;
-                if (!_userInitiatedClose)
+                DisposeEntrySafely(entry);
+                if (_activeSourceDeviceId == update.Id)
                 {
-                    _lastError = $"Bluetooth-Gerät '{name}' entfernt oder nicht mehr erreichbar.";
-                    UnexpectedSourceDisconnected?.Invoke(name);
+                    var name = _activeSourceName ?? entry.DeviceName;
+                    _activeSourceDeviceId = null;
+                    _activeSourceName = null;
+                    if (!_userInitiatedClose && !_disposed)
+                    {
+                        _lastError = $"Bluetooth-Gerät '{name}' entfernt oder nicht mehr erreichbar.";
+                        RaiseUnexpectedSourceDisconnected(name);
+                    }
                 }
             }
+
+            RaiseStateChanged();
         }
-        StateChanged?.Invoke();
+        catch
+        {
+            // Guard WinRT DeviceWatcher callback
+        }
     }
 
     private SinkEntry? FindMatchingEntry(string? idOrMac, string? preferredName)
     {
-        if (!string.IsNullOrWhiteSpace(idOrMac) && _entries.TryGetValue(idOrMac, out var direct))
+        if (!string.IsNullOrWhiteSpace(idOrMac) && _entries.TryGetValue(idOrMac, out var direct) && !direct.IsDisposed)
         {
             return direct;
         }
@@ -484,6 +657,7 @@ public sealed class A2dpSinkHost : IDisposable
         if (!string.IsNullOrEmpty(normalizedNeedle))
         {
             var byMac = _entries.Values.FirstOrDefault(e =>
+                !e.IsDisposed &&
                 !string.IsNullOrEmpty(e.NormalizedMac) &&
                 string.Equals(e.NormalizedMac, normalizedNeedle, StringComparison.OrdinalIgnoreCase));
             if (byMac is not null) return byMac;
@@ -492,8 +666,9 @@ public sealed class A2dpSinkHost : IDisposable
         if (!string.IsNullOrWhiteSpace(preferredName))
         {
             var byName = _entries.Values.FirstOrDefault(e =>
-                e.DeviceName.Contains(preferredName, StringComparison.OrdinalIgnoreCase) ||
-                preferredName.Contains(e.DeviceName, StringComparison.OrdinalIgnoreCase));
+                !e.IsDisposed &&
+                (e.DeviceName.Contains(preferredName, StringComparison.OrdinalIgnoreCase) ||
+                 preferredName.Contains(e.DeviceName, StringComparison.OrdinalIgnoreCase)));
             if (byName is not null) return byName;
         }
 
@@ -510,17 +685,26 @@ public sealed class A2dpSinkHost : IDisposable
         return raw.Replace(":", string.Empty).Replace("-", string.Empty).ToUpperInvariant();
     }
 
-    private void StopAllConnections()
+    private void StopAllConnectionsCore()
     {
-        try { _watcher?.Stop(); } catch { }
-        _watcher = null;
+        if (_watcher is not null)
+        {
+            try
+            {
+                _watcher.Added -= OnSinkTargetAdded;
+                _watcher.Removed -= OnSinkTargetRemoved;
+                _watcher.Stop();
+            }
+            catch { }
+            _watcher = null;
+        }
 
         _userInitiatedClose = true;
         try
         {
             foreach (var kv in _entries)
             {
-                try { kv.Value.Connection.Dispose(); } catch { }
+                DisposeEntrySafely(kv.Value);
             }
             _entries.Clear();
             _activeSourceDeviceId = null;
@@ -532,11 +716,61 @@ public sealed class A2dpSinkHost : IDisposable
         }
     }
 
+    private static void DisposeEntrySafely(SinkEntry entry)
+    {
+        entry.IsDisposed = true;
+        try
+        {
+            entry.Connection.Dispose();
+        }
+        catch { }
+    }
+
+    private void ReleaseGateSafely()
+    {
+        try
+        {
+            _lifecycleGate.Release();
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void RaiseStateChanged()
+    {
+        try
+        {
+            if (!_disposed)
+            {
+                StateChanged?.Invoke();
+            }
+        }
+        catch { }
+    }
+
+    private void RaiseUnexpectedSourceDisconnected(string name)
+    {
+        try
+        {
+            if (!_disposed)
+            {
+                UnexpectedSourceDisconnected?.Invoke(name);
+            }
+        }
+        catch { }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        StopAllConnections();
-        _lifecycleGate.Dispose();
+
+        if (_btRadio is not null)
+        {
+            try { _btRadio.StateChanged -= OnBluetoothRadioStateChanged; } catch { }
+            _btRadio = null;
+        }
+
+        StopAllConnectionsCore();
+        try { _lifecycleGate.Dispose(); } catch { }
     }
 }

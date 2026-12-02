@@ -10,7 +10,6 @@ public sealed class TrayIconController : IDisposable
 {
     private const int WM_USER = 0x0400;
     private const int WM_TRAYICON = WM_USER + 42;
-    private const int WM_COMMAND = 0x0111;
     private const int WM_DESTROY = 0x0002;
     private const int WM_RBUTTONUP = 0x0205;
     private const int WM_LBUTTONDBLCLK = 0x0203;
@@ -36,7 +35,7 @@ public sealed class TrayIconController : IDisposable
     private WndProcDelegate? _wndProc;
     private IntPtr _hwnd;
     private Thread? _messageThread;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public TrayIconController(Action onOpenUi, Action onStopAudio, Action onExitHost)
     {
@@ -47,6 +46,8 @@ public sealed class TrayIconController : IDisposable
 
     public void Start()
     {
+        if (_disposed || _messageThread is not null) return;
+
         _messageThread = new Thread(RunMessageLoop)
         {
             IsBackground = true,
@@ -58,92 +59,133 @@ public sealed class TrayIconController : IDisposable
 
     private void RunMessageLoop()
     {
-        _wndProc = WindowProc;
-        var hInstance = GetModuleHandleW(null);
-        var className = "ScamBluetoothTrayWindowClass";
-
-        var wc = new WNDCLASSEXW
+        try
         {
-            cbSize = (uint)Marshal.SizeOf<WNDCLASSEXW>(),
-            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
-            hInstance = hInstance,
-            lpszClassName = className
-        };
-        RegisterClassExW(ref wc);
+            _wndProc = WindowProc;
+            var hInstance = GetModuleHandleW(null);
+            var className = "ScamBluetoothTrayWindowClass";
 
-        _hwnd = CreateWindowExW(0, className, "ScamBluetooth.AudioHost", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
-        if (_hwnd == IntPtr.Zero) return;
+            var wc = new WNDCLASSEXW
+            {
+                cbSize = (uint)Marshal.SizeOf<WNDCLASSEXW>(),
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+                hInstance = hInstance,
+                lpszClassName = className
+            };
+            RegisterClassExW(ref wc);
 
-        var nid = new NOTIFYICONDATAW
-        {
-            cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
-            hWnd = _hwnd,
-            uID = 1,
-            uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
-            uCallbackMessage = WM_TRAYICON,
-            hIcon = LoadIconW(IntPtr.Zero, (IntPtr)32512), // IDI_APPLICATION
-            szTip = "ScamBluetooth Audio-Engine (Aktiv)"
-        };
-        Shell_NotifyIconW(NIM_ADD, ref nid);
+            _hwnd = CreateWindowExW(0, className, "ScamBluetooth.AudioHost", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
+            if (_hwnd == IntPtr.Zero) return;
 
-        while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
-        {
-            TranslateMessage(ref msg);
-            DispatchMessageW(ref msg);
+            var nid = new NOTIFYICONDATAW
+            {
+                cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
+                hWnd = _hwnd,
+                uID = 1,
+                uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
+                uCallbackMessage = WM_TRAYICON,
+                hIcon = LoadIconW(IntPtr.Zero, (IntPtr)32512), // IDI_APPLICATION
+                szTip = "ScamBluetooth Audio-Engine (Aktiv)"
+            };
+            Shell_NotifyIconW(NIM_ADD, ref nid);
+
+            while (!_disposed && GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                TranslateMessage(ref msg);
+                DispatchMessageW(ref msg);
+            }
+
+            Shell_NotifyIconW(NIM_DELETE, ref nid);
+            GC.KeepAlive(_wndProc);
         }
-
-        Shell_NotifyIconW(NIM_DELETE, ref nid);
+        catch
+        {
+            // Tray icon is convenience UI; failure must never terminate AudioHost
+        }
     }
 
     private IntPtr WindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        if (msg == WM_TRAYICON)
+        try
         {
-            int ev = lParam.ToInt32();
-            if (ev == WM_LBUTTONDBLCLK)
+            if (msg == WM_TRAYICON)
             {
-                _onOpenUi();
+                int ev = unchecked((int)lParam.ToInt64());
+                if (ev == WM_LBUTTONDBLCLK)
+                {
+                    InvokeSafely(_onOpenUi);
+                }
+                else if (ev == WM_RBUTTONUP)
+                {
+                    ShowContextMenu(hWnd);
+                }
+                return IntPtr.Zero;
             }
-            else if (ev == WM_RBUTTONUP)
+            if (msg == WM_DESTROY)
             {
-                ShowContextMenu(hWnd);
+                PostQuitMessage(0);
+                return IntPtr.Zero;
             }
-            return IntPtr.Zero;
         }
-        if (msg == WM_DESTROY)
+        catch
         {
-            PostQuitMessage(0);
-            return IntPtr.Zero;
+            // Never let managed exceptions cross native Win32 WndProc boundary
         }
         return DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
     private void ShowContextMenu(IntPtr hWnd)
     {
-        IntPtr menu = CreatePopupMenu();
-        if (menu == IntPtr.Zero) return;
-
-        AppendMenuW(menu, 0, (UIntPtr)CMD_OPEN_UI, "ScamBluetooth öffnen");
-        AppendMenuW(menu, 0, (UIntPtr)CMD_STOP_AUDIO, "Audio-Routing stoppen");
-        AppendMenuW(menu, 0x0800, UIntPtr.Zero, null); // MF_SEPARATOR
-        AppendMenuW(menu, 0, (UIntPtr)CMD_EXIT_HOST, "Hintergrunddienst beenden");
-
-        GetCursorPos(out var pt);
-        SetForegroundWindow(hWnd);
-        uint selected = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.X, pt.Y, hWnd, IntPtr.Zero);
-        DestroyMenu(menu);
-
-        switch ((int)selected)
+        IntPtr menu = IntPtr.Zero;
+        try
         {
-            case CMD_OPEN_UI:
-                _onOpenUi();
-                break;
-            case CMD_STOP_AUDIO:
-                _onStopAudio();
-                break;
-            case CMD_EXIT_HOST:
-                _onExitHost();
-                break;
+            menu = CreatePopupMenu();
+            if (menu == IntPtr.Zero) return;
+
+            AppendMenuW(menu, 0, (UIntPtr)CMD_OPEN_UI, "ScamBluetooth öffnen");
+            AppendMenuW(menu, 0, (UIntPtr)CMD_STOP_AUDIO, "Audio-Routing stoppen");
+            AppendMenuW(menu, 0x0800, UIntPtr.Zero, null); // MF_SEPARATOR
+            AppendMenuW(menu, 0, (UIntPtr)CMD_EXIT_HOST, "Hintergrunddienst beenden");
+
+            GetCursorPos(out var pt);
+            SetForegroundWindow(hWnd);
+            uint selected = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.X, pt.Y, hWnd, IntPtr.Zero);
+
+            switch ((int)selected)
+            {
+                case CMD_OPEN_UI:
+                    InvokeSafely(_onOpenUi);
+                    break;
+                case CMD_STOP_AUDIO:
+                    InvokeSafely(_onStopAudio);
+                    break;
+                case CMD_EXIT_HOST:
+                    InvokeSafely(_onExitHost);
+                    break;
+            }
+        }
+        catch
+        {
+            // Keep tray WndProc protected
+        }
+        finally
+        {
+            if (menu != IntPtr.Zero)
+            {
+                try { DestroyMenu(menu); } catch { }
+            }
+        }
+    }
+
+    private static void InvokeSafely(Action callback)
+    {
+        try
+        {
+            callback();
+        }
+        catch
+        {
+            // Callback failure must not crash Tray message thread
         }
     }
 
@@ -153,7 +195,7 @@ public sealed class TrayIconController : IDisposable
         _disposed = true;
         if (_hwnd != IntPtr.Zero)
         {
-            PostMessageW(_hwnd, WM_DESTROY, IntPtr.Zero, IntPtr.Zero);
+            try { PostMessageW(_hwnd, WM_DESTROY, IntPtr.Zero, IntPtr.Zero); } catch { }
         }
     }
 

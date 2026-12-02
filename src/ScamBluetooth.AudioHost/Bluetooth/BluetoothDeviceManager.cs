@@ -22,41 +22,48 @@ public sealed class BluetoothDeviceManager : IDisposable
     private readonly ConcurrentDictionary<string, BluetoothDeviceInfo> _devices = new(StringComparer.OrdinalIgnoreCase);
     private DeviceWatcher? _pairedWatcher;
     private DeviceWatcher? _unpairedWatcher;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public event Action? DevicesChanged;
 
     public void Start()
     {
-        if (_pairedWatcher is not null) return;
+        if (_disposed || _pairedWatcher is not null) return;
 
-        string[] requestedProps =
+        try
         {
-            "System.Devices.Aep.DeviceAddress",
-            "System.Devices.Aep.IsConnected",
-            "System.Devices.Aep.IsPaired",
-            "System.Devices.Aep.Bluetooth.Le.IsConnectable"
-        };
+            string[] requestedProps =
+            {
+                "System.Devices.Aep.DeviceAddress",
+                "System.Devices.Aep.IsConnected",
+                "System.Devices.Aep.IsPaired",
+                "System.Devices.Aep.Bluetooth.Le.IsConnectable"
+            };
 
-        _pairedWatcher = DeviceInformation.CreateWatcher(
-            BluetoothDevice.GetDeviceSelectorFromPairingState(true),
-            requestedProps,
-            DeviceInformationKind.AssociationEndpoint);
+            _pairedWatcher = DeviceInformation.CreateWatcher(
+                BluetoothDevice.GetDeviceSelectorFromPairingState(true),
+                requestedProps,
+                DeviceInformationKind.AssociationEndpoint);
 
-        _pairedWatcher.Added += OnDeviceAddedOrUpdated;
-        _pairedWatcher.Updated += OnDeviceUpdated;
-        _pairedWatcher.Removed += OnDeviceRemoved;
-        _pairedWatcher.Start();
+            _pairedWatcher.Added += OnDeviceAddedOrUpdated;
+            _pairedWatcher.Updated += OnDeviceUpdated;
+            _pairedWatcher.Removed += OnDeviceRemoved;
+            _pairedWatcher.Start();
 
-        _unpairedWatcher = DeviceInformation.CreateWatcher(
-            BluetoothDevice.GetDeviceSelectorFromPairingState(false),
-            requestedProps,
-            DeviceInformationKind.AssociationEndpoint);
+            _unpairedWatcher = DeviceInformation.CreateWatcher(
+                BluetoothDevice.GetDeviceSelectorFromPairingState(false),
+                requestedProps,
+                DeviceInformationKind.AssociationEndpoint);
 
-        _unpairedWatcher.Added += OnDeviceAddedOrUpdated;
-        _unpairedWatcher.Updated += OnDeviceUpdated;
-        _unpairedWatcher.Removed += OnDeviceRemoved;
-        _unpairedWatcher.Start();
+            _unpairedWatcher.Added += OnDeviceAddedOrUpdated;
+            _unpairedWatcher.Updated += OnDeviceUpdated;
+            _unpairedWatcher.Removed += OnDeviceRemoved;
+            _unpairedWatcher.Start();
+        }
+        catch
+        {
+            // Bluetooth radio may be absent or disabled on host system
+        }
     }
 
     public IReadOnlyList<BluetoothDeviceInfo> GetExternalBluetoothAudioDevices()
@@ -71,37 +78,68 @@ public sealed class BluetoothDeviceManager : IDisposable
 
     public async Task RefreshAllAsync()
     {
-        var paired = await DeviceInformation.FindAllAsync(BluetoothDevice.GetDeviceSelectorFromPairingState(true));
-        foreach (var info in paired)
+        if (_disposed) return;
+
+        try
         {
-            await InspectAndStoreDeviceAsync(info.Id, info.Name, isPairedHint: true);
+            var paired = await DeviceInformation.FindAllAsync(BluetoothDevice.GetDeviceSelectorFromPairingState(true));
+            foreach (var info in paired)
+            {
+                if (_disposed) break;
+                await InspectAndStoreDeviceAsync(info.Id, info.Name, isPairedHint: true);
+            }
+            RaiseDevicesChanged();
         }
-        DevicesChanged?.Invoke();
+        catch
+        {
+            // Ignore transient WinRT Bluetooth discovery failures
+        }
     }
 
     private async void OnDeviceAddedOrUpdated(DeviceWatcher sender, DeviceInformation info)
     {
-        if (_disposed) return;
-        await InspectAndStoreDeviceAsync(info.Id, info.Name, info.Pairing?.IsPaired ?? false);
-        DevicesChanged?.Invoke();
+        try
+        {
+            if (_disposed || info is null) return;
+            await InspectAndStoreDeviceAsync(info.Id, info.Name, info.Pairing?.IsPaired ?? false);
+            RaiseDevicesChanged();
+        }
+        catch
+        {
+            // Never allow exceptions to escape async void WinRT event callbacks
+        }
     }
 
     private async void OnDeviceUpdated(DeviceWatcher sender, DeviceInformationUpdate update)
     {
-        if (_disposed) return;
-        if (_devices.TryGetValue(update.Id, out var existing))
+        try
         {
-            await InspectAndStoreDeviceAsync(update.Id, existing.Name, existing.IsPaired);
-            DevicesChanged?.Invoke();
+            if (_disposed || update is null) return;
+            if (_devices.TryGetValue(update.Id, out var existing))
+            {
+                await InspectAndStoreDeviceAsync(update.Id, existing.Name, existing.IsPaired);
+                RaiseDevicesChanged();
+            }
+        }
+        catch
+        {
+            // Never allow exceptions to escape async void WinRT event callbacks
         }
     }
 
     private void OnDeviceRemoved(DeviceWatcher sender, DeviceInformationUpdate update)
     {
-        if (_disposed) return;
-        if (_devices.TryRemove(update.Id, out _))
+        try
         {
-            DevicesChanged?.Invoke();
+            if (_disposed || update is null) return;
+            if (_devices.TryRemove(update.Id, out _))
+            {
+                RaiseDevicesChanged();
+            }
+        }
+        catch
+        {
+            // Never allow exceptions to escape WinRT event callbacks
         }
     }
 
@@ -109,6 +147,8 @@ public sealed class BluetoothDeviceManager : IDisposable
     {
         try
         {
+            if (_disposed || string.IsNullOrWhiteSpace(deviceId)) return;
+
             // Filter out any loopback / local virtual identity marker to prevent self-listing
             if (IsOwnVirtualIdentityName(fallbackName))
             {
@@ -117,7 +157,7 @@ public sealed class BluetoothDeviceManager : IDisposable
             }
 
             using var btDevice = await BluetoothDevice.FromIdAsync(deviceId);
-            if (btDevice is null) return;
+            if (btDevice is null || _disposed) return;
 
             var name = string.IsNullOrWhiteSpace(btDevice.Name) ? fallbackName : btDevice.Name;
             if (IsOwnVirtualIdentityName(name))
@@ -185,6 +225,21 @@ public sealed class BluetoothDeviceManager : IDisposable
         }
     }
 
+    private void RaiseDevicesChanged()
+    {
+        try
+        {
+            if (!_disposed)
+            {
+                DevicesChanged?.Invoke();
+            }
+        }
+        catch
+        {
+            // Subscriber exceptions must not crash WinRT watcher callbacks
+        }
+    }
+
     private static bool IsOwnVirtualIdentityName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return false;
@@ -218,7 +273,31 @@ public sealed class BluetoothDeviceManager : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        try { _pairedWatcher?.Stop(); } catch { }
-        try { _unpairedWatcher?.Stop(); } catch { }
+
+        if (_pairedWatcher is not null)
+        {
+            try
+            {
+                _pairedWatcher.Added -= OnDeviceAddedOrUpdated;
+                _pairedWatcher.Updated -= OnDeviceUpdated;
+                _pairedWatcher.Removed -= OnDeviceRemoved;
+                _pairedWatcher.Stop();
+            }
+            catch { }
+            _pairedWatcher = null;
+        }
+
+        if (_unpairedWatcher is not null)
+        {
+            try
+            {
+                _unpairedWatcher.Added -= OnDeviceAddedOrUpdated;
+                _unpairedWatcher.Updated -= OnDeviceUpdated;
+                _unpairedWatcher.Removed -= OnDeviceRemoved;
+                _unpairedWatcher.Stop();
+            }
+            catch { }
+            _unpairedWatcher = null;
+        }
     }
 }

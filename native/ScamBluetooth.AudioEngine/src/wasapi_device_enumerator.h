@@ -3,14 +3,13 @@
 #include "scam_audio_types.h"
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
-#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
 
 namespace scam::audio {
 
-class WasapiDeviceEnumerator final : public IMMNotificationClient {
+class WasapiDeviceEnumerator final {
 public:
     WasapiDeviceEnumerator();
     ~WasapiDeviceEnumerator();
@@ -21,26 +20,18 @@ public:
     void SetCallback(ScamDeviceChangedCallback callback, void* userContext);
     HRESULT EnumerateEndpoints(std::vector<ScamEndpointInfoC>& outEndpoints);
     HRESULT GetDeviceById(const wchar_t* deviceId, IMMDevice** outDevice);
-    IMMDeviceEnumerator* GetRawEnumerator() const { return enumerator_.Get(); }
-
-    // IUnknown
-    ULONG STDMETHODCALLTYPE AddRef() override;
-    ULONG STDMETHODCALLTYPE Release() override;
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override;
-
-    // IMMNotificationClient
-    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR pwstrDeviceId, DWORD dwNewState) override;
-    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR pwstrDeviceId) override;
-    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR pwstrDeviceId) override;
-    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR pwstrDefaultDeviceId) override;
-    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR pwstrDeviceId, const PROPERTYKEY key) override;
+    HRESULT ProbeA2dpSession(const wchar_t* sourceNameHint, ScamA2dpSessionProbe& outProbe);
 
 private:
+    class NotificationSink;
+    friend class NotificationSink;
+
     ScamTransportKind ClassifyEndpoint(IMMDevice* device, const std::wstring& friendlyName) const;
     void NotifyChanged();
 
-    std::atomic<ULONG> refCount_{1};
+    std::mutex enumMutex_;
     Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator_;
+    Microsoft::WRL::ComPtr<NotificationSink> notificationSink_;
     bool registered_{false};
 
     std::mutex callbackMutex_;

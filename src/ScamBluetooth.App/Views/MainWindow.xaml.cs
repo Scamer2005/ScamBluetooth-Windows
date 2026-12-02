@@ -14,6 +14,8 @@ public sealed partial class MainWindow : Window
 {
     public MainViewModel ViewModel { get; } = new();
     private readonly DispatcherTimer _pollTimer;
+    private bool _isPolling;
+    private bool _isClosed;
 
     private static readonly SolidColorBrush SelectedCardBorder = new(Color.FromArgb(255, 37, 99, 235));
     private static readonly SolidColorBrush DefaultCardBorder = new(Color.FromArgb(255, 38, 48, 66));
@@ -45,8 +47,10 @@ public sealed partial class MainWindow : Window
 
         ViewModel.PeaksUpdated += (inL, inR, outL, outR) =>
         {
+            if (_isClosed) return;
             DispatcherQueue?.TryEnqueue(() =>
             {
+                if (_isClosed) return;
                 InputMeter.UpdatePeaks(inL, inR);
                 OutputMeter.UpdatePeaks(outL, outR);
             });
@@ -63,21 +67,41 @@ public sealed partial class MainWindow : Window
         // Keep background audio running when user closes the GUI window
         Closed += OnWindowClosed;
 
-        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-        _pollTimer.Tick += async (_, _) => await ViewModel.PollHostAsync();
+        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _pollTimer.Tick += OnPollTimerTick;
         _pollTimer.Start();
 
         UpdateModeCardHighlights();
-        _ = ViewModel.PollHostAsync();
+        _ = PollOnceSafeAsync();
+    }
+
+    private async void OnPollTimerTick(object? sender, object e)
+    {
+        await PollOnceSafeAsync();
+    }
+
+    private async Task PollOnceSafeAsync()
+    {
+        if (_isClosed || _isPolling) return;
+        _isPolling = true;
+        try
+        {
+            await ViewModel.PollHostAsync();
+        }
+        catch
+        {
+            // PollHostAsync already reports disconnected state cleanly
+        }
+        finally
+        {
+            _isPolling = false;
+        }
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
-        if (ViewModel.ShouldCloseToBackground)
-        {
-            // AudioHost keeps running in background with Tray icon; stop only UI polling timer
-            _pollTimer.Stop();
-        }
+        _isClosed = true;
+        _pollTimer.Stop();
     }
 
     private void OnNavClick(object sender, RoutedEventArgs e)

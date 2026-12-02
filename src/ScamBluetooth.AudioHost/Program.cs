@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using ScamBluetooth.AudioHost.Routing;
@@ -16,9 +17,22 @@ internal static class Program
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
+    private static readonly object LogLock = new();
+
     [STAThread]
     private static async Task Main(string[] args)
     {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            LogHostNote($"UNHANDLED DOMAIN EXCEPTION (terminating={e.IsTerminating}):{Environment.NewLine}{e.ExceptionObject}");
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            LogHostNote($"UNOBSERVED TASK EXCEPTION:{Environment.NewLine}{e.Exception}");
+            e.SetObserved();
+        };
+
         try
         {
             Directory.SetCurrentDirectory(AppContext.BaseDirectory);
@@ -35,38 +49,48 @@ internal static class Program
             await coordinator.InitializeAsync();
 
             using var tray = new TrayIconController(
-                onOpenUi: LaunchWinUiApp,
-                onStopAudio: () => coordinator.StopRouting(userInitiated: true),
-                onExitHost: () => cts.Cancel());
+                onOpenUi: () => DispatchBackground(LaunchWinUiApp),
+                onStopAudio: () => DispatchBackground(() => coordinator.StopRouting(userInitiated: true)),
+                onExitHost: () =>
+                {
+                    try { cts.Cancel(); } catch { }
+                });
             tray.Start();
 
             await RunIpcServerAsync(coordinator, cts);
         }
         catch (Exception ex)
         {
-            try
-            {
-                var logDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "ScamBluetooth",
-                    "Logs");
-                Directory.CreateDirectory(logDir);
-                File.AppendAllText(
-                    Path.Combine(logDir, "audiohost-startup.log"),
-                    $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] ERROR:{Environment.NewLine}{ex}{Environment.NewLine}");
-            }
-            catch { }
+            LogHostNote($"FATAL ERROR:{Environment.NewLine}{ex}");
             Environment.ExitCode = 1;
         }
     }
 
-    private static async Task RunIpcServerAsync(AudioRoutingCoordinator coordinator, CancellationTokenSource cts)
+    private static void DispatchBackground(Action action)
     {
-        while (!cts.Token.IsCancellationRequested)
+        _ = Task.Run(() =>
         {
             try
             {
-                using var server = new NamedPipeServerStream(
+                action();
+            }
+            catch (Exception ex)
+            {
+                LogHostNote($"Background action failed: {ex}");
+            }
+        });
+    }
+
+    private static async Task RunIpcServerAsync(AudioRoutingCoordinator coordinator, CancellationTokenSource cts)
+    {
+        using var ipcGate = new SemaphoreSlim(16, 16);
+
+        while (!cts.Token.IsCancellationRequested)
+        {
+            NamedPipeServerStream? server = null;
+            try
+            {
+                server = new NamedPipeServerStream(
                     IpcConstants.AudioHostPipeName,
                     PipeDirection.InOut,
                     NamedPipeServerStream.MaxAllowedServerInstances,
@@ -75,13 +99,78 @@ internal static class Program
 
                 await server.WaitForConnectionAsync(cts.Token);
 
+                var acceptedPipe = server;
+                server = null; // Ownership transferred to client task
+
+                _ = Task.Run(() => HandlePipeClientAsync(acceptedPipe, coordinator, cts, ipcGate), CancellationToken.None);
+            }
+            catch (OperationCanceledException)
+            {
+                try { server?.Dispose(); } catch { }
+                break;
+            }
+            catch (Exception ex)
+            {
+                try { server?.Dispose(); } catch { }
+                LogHostNote($"IPC accept loop error: {ex.Message}");
+                try
+                {
+                    await Task.Delay(100, cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    private static async Task HandlePipeClientAsync(
+        NamedPipeServerStream server,
+        AudioRoutingCoordinator coordinator,
+        CancellationTokenSource hostCts,
+        SemaphoreSlim ipcGate)
+    {
+        bool acquired = false;
+        try
+        {
+            using (server)
+            {
+                try
+                {
+                    acquired = await ipcGate.WaitAsync(TimeSpan.FromSeconds(5), hostCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
+                if (!acquired)
+                {
+                    return;
+                }
+
+                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(hostCts.Token);
+                readCts.CancelAfter(TimeSpan.FromSeconds(5));
+
                 using var reader = new StreamReader(server, Encoding.UTF8, leaveOpen: true);
-                var line = await reader.ReadLineAsync(cts.Token);
-                if (string.IsNullOrWhiteSpace(line)) continue;
+                var line = await reader.ReadLineAsync(readCts.Token);
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    return;
+                }
 
-                var request = JsonSerializer.Deserialize<IpcRequest>(line, JsonOptions);
+                IpcRequest? request;
+                try
+                {
+                    request = JsonSerializer.Deserialize<IpcRequest>(line, JsonOptions);
+                }
+                catch (JsonException)
+                {
+                    request = null;
+                }
+
                 IpcResponse response;
-
                 if (request is null)
                 {
                     response = new IpcResponse { Success = false, ErrorMessage = "Ungültige Anfrage." };
@@ -89,7 +178,7 @@ internal static class Program
                 else if (request.Command == IpcCommandType.ShutdownHost)
                 {
                     response = new IpcResponse { Success = true };
-                    cts.Cancel();
+                    try { hostCts.Cancel(); } catch { }
                 }
                 else
                 {
@@ -98,30 +187,48 @@ internal static class Program
 
                 var payload = JsonSerializer.Serialize(response, JsonOptions) + "\n";
                 var bytes = Encoding.UTF8.GetBytes(payload);
-                await server.WriteAsync(bytes, cts.Token);
-                await server.FlushAsync(cts.Token);
+
+                using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(hostCts.Token);
+                writeCts.CancelAfter(TimeSpan.FromSeconds(3));
+                await server.WriteAsync(bytes, writeCts.Token);
+                await server.FlushAsync(writeCts.Token);
             }
-            catch (OperationCanceledException)
+        }
+        catch (OperationCanceledException)
+        {
+            // Host shutting down or client timed out
+        }
+        catch (IOException)
+        {
+            // Client closed pipe early (e.g. client read timeout)
+        }
+        catch (ObjectDisposedException)
+        {
+            // Pipe disposed during shutdown
+        }
+        catch (Exception ex)
+        {
+            LogHostNote($"IPC client error: {ex}");
+        }
+        finally
+        {
+            if (acquired)
             {
-                break;
-            }
-            catch
-            {
-                await Task.Delay(100);
+                try { ipcGate.Release(); } catch { }
             }
         }
     }
 
-    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindowW(string? lpClassName, string? lpWindowName);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     private static void LaunchWinUiApp()
@@ -175,9 +282,12 @@ internal static class Program
                 "ScamBluetooth",
                 "Logs");
             Directory.CreateDirectory(logDir);
-            File.AppendAllText(
-                Path.Combine(logDir, "audiohost-startup.log"),
-                $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+            lock (LogLock)
+            {
+                File.AppendAllText(
+                    Path.Combine(logDir, "audiohost-startup.log"),
+                    $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+            }
         }
         catch { }
     }

@@ -1,8 +1,10 @@
 #include "wasapi_device_enumerator.h"
+#include "a2dp_session_resolver.h"
 
 #include <audioclient.h>
 #include <devpkey.h>
 #include <functiondiscoverykeys_devpkey.h>
+#include <wrl/implements.h>
 #include <algorithm>
 #include <cwctype>
 
@@ -24,6 +26,55 @@ void CopyTruncated(wchar_t* dst, std::size_t dstCount, const std::wstring& src) 
 
 } // namespace
 
+class WasapiDeviceEnumerator::NotificationSink final
+    : public Microsoft::WRL::RuntimeClass<
+          Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+          Microsoft::WRL::FtmBase,
+          IMMNotificationClient> {
+public:
+    explicit NotificationSink(WasapiDeviceEnumerator* owner) : owner_(owner) {}
+
+    void Detach() {
+        std::lock_guard<std::mutex> lock(ownerMutex_);
+        owner_ = nullptr;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override {
+        ForwardNotify();
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override {
+        ForwardNotify();
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override {
+        ForwardNotify();
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow, ERole, LPCWSTR) override {
+        ForwardNotify();
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override {
+        return S_OK;
+    }
+
+private:
+    void ForwardNotify() {
+        std::lock_guard<std::mutex> lock(ownerMutex_);
+        if (owner_) {
+            owner_->NotifyChanged();
+        }
+    }
+
+    std::mutex ownerMutex_;
+    WasapiDeviceEnumerator* owner_{nullptr};
+};
+
 WasapiDeviceEnumerator::WasapiDeviceEnumerator() = default;
 
 WasapiDeviceEnumerator::~WasapiDeviceEnumerator() {
@@ -31,9 +82,12 @@ WasapiDeviceEnumerator::~WasapiDeviceEnumerator() {
 }
 
 HRESULT WasapiDeviceEnumerator::Initialize() {
+    std::lock_guard<std::mutex> lock(enumMutex_);
     if (enumerator_) {
         return S_OK;
     }
+
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
     HRESULT hr = CoCreateInstance(
         __uuidof(MMDeviceEnumerator),
@@ -41,22 +95,36 @@ HRESULT WasapiDeviceEnumerator::Initialize() {
         CLSCTX_ALL,
         IID_PPV_ARGS(&enumerator_));
 
-    if (FAILED(hr)) {
+    if (FAILED(hr) || !enumerator_) {
+        enumerator_.Reset();
         return hr;
     }
 
-    hr = enumerator_->RegisterEndpointNotificationCallback(this);
-    if (SUCCEEDED(hr)) {
-        registered_ = true;
+    notificationSink_ = Microsoft::WRL::Make<NotificationSink>(this);
+    if (notificationSink_) {
+        hr = enumerator_->RegisterEndpointNotificationCallback(notificationSink_.Get());
+        if (SUCCEEDED(hr)) {
+            registered_ = true;
+        } else {
+            notificationSink_->Detach();
+            notificationSink_.Reset();
+        }
     }
-    return hr;
+    return S_OK;
 }
 
 void WasapiDeviceEnumerator::Shutdown() {
-    if (enumerator_ && registered_) {
-        enumerator_->UnregisterEndpointNotificationCallback(this);
-        registered_ = false;
+    SetCallback(nullptr, nullptr);
+
+    std::lock_guard<std::mutex> lock(enumMutex_);
+    if (notificationSink_) {
+        notificationSink_->Detach();
     }
+    if (enumerator_ && registered_ && notificationSink_) {
+        enumerator_->UnregisterEndpointNotificationCallback(notificationSink_.Get());
+    }
+    registered_ = false;
+    notificationSink_.Reset();
     enumerator_.Reset();
 }
 
@@ -82,7 +150,6 @@ void WasapiDeviceEnumerator::NotifyChanged() {
 ScamTransportKind WasapiDeviceEnumerator::ClassifyEndpoint(IMMDevice* device, const std::wstring& friendlyName) const {
     const std::wstring lowerName = ToLower(friendlyName);
 
-    // Check explicit ScamBluetooth virtual driver endpoints first
     if (lowerName.find(L"scambluetooth input") != std::wstring::npos) {
         return SCAM_TRANSPORT_VIRTUAL_SCAM_INPUT;
     }
@@ -141,10 +208,13 @@ ScamTransportKind WasapiDeviceEnumerator::ClassifyEndpoint(IMMDevice* device, co
 
 HRESULT WasapiDeviceEnumerator::EnumerateEndpoints(std::vector<ScamEndpointInfoC>& outEndpoints) {
     outEndpoints.clear();
-    if (!enumerator_) {
-        HRESULT hr = Initialize();
-        if (FAILED(hr)) return hr;
-    }
+    HRESULT initHr = Initialize();
+    if (FAILED(initHr)) return initHr;
+
+    std::lock_guard<std::mutex> lock(enumMutex_);
+    if (!enumerator_) return E_POINTER;
+
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
     auto collectFlow = [&](EDataFlow flow, ScamEndpointDirection dir) -> HRESULT {
         std::wstring defaultId;
@@ -215,65 +285,40 @@ HRESULT WasapiDeviceEnumerator::EnumerateEndpoints(std::vector<ScamEndpointInfoC
 
     HRESULT hrCap = collectFlow(eCapture, SCAM_DIR_CAPTURE);
     HRESULT hrRen = collectFlow(eRender, SCAM_DIR_RENDER);
-    return SUCCEEDED(hrCap) ? hrRen : hrCap;
+    if (FAILED(hrCap) && FAILED(hrRen)) {
+        return hrCap;
+    }
+    return S_OK;
 }
 
 HRESULT WasapiDeviceEnumerator::GetDeviceById(const wchar_t* deviceId, IMMDevice** outDevice) {
     if (!outDevice || !deviceId || deviceId[0] == L'\0') {
         return E_INVALIDARG;
     }
-    if (!enumerator_) {
-        HRESULT hr = Initialize();
-        if (FAILED(hr)) return hr;
+    *outDevice = nullptr;
+
+    HRESULT initHr = Initialize();
+    if (FAILED(initHr)) return initHr;
+
+    std::lock_guard<std::mutex> lock(enumMutex_);
+    if (!enumerator_) return E_POINTER;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+    if (_wcsicmp(deviceId, L"__DEFAULT_RENDER__") == 0) {
+        return enumerator_->GetDefaultAudioEndpoint(eRender, eConsole, outDevice);
     }
     return enumerator_->GetDevice(deviceId, outDevice);
 }
 
-ULONG STDMETHODCALLTYPE WasapiDeviceEnumerator::AddRef() {
-    return ++refCount_;
-}
+HRESULT WasapiDeviceEnumerator::ProbeA2dpSession(const wchar_t* sourceNameHint, ScamA2dpSessionProbe& outProbe) {
+    HRESULT initHr = Initialize();
+    if (FAILED(initHr)) return initHr;
 
-ULONG STDMETHODCALLTYPE WasapiDeviceEnumerator::Release() {
-    const ULONG c = --refCount_;
-    if (c == 0) {
-        delete this;
-    }
-    return c;
-}
+    std::lock_guard<std::mutex> lock(enumMutex_);
+    if (!enumerator_) return E_POINTER;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
-HRESULT STDMETHODCALLTYPE WasapiDeviceEnumerator::QueryInterface(REFIID riid, void** ppvObject) {
-    if (!ppvObject) return E_POINTER;
-    if (riid == __uuidof(IUnknown) || riid == __uuidof(IMMNotificationClient)) {
-        *ppvObject = static_cast<IMMNotificationClient*>(this);
-        AddRef();
-        return S_OK;
-    }
-    *ppvObject = nullptr;
-    return E_NOINTERFACE;
-}
-
-HRESULT STDMETHODCALLTYPE WasapiDeviceEnumerator::OnDeviceStateChanged(LPCWSTR, DWORD) {
-    NotifyChanged();
-    return S_OK;
-}
-
-HRESULT STDMETHODCALLTYPE WasapiDeviceEnumerator::OnDeviceAdded(LPCWSTR) {
-    NotifyChanged();
-    return S_OK;
-}
-
-HRESULT STDMETHODCALLTYPE WasapiDeviceEnumerator::OnDeviceRemoved(LPCWSTR) {
-    NotifyChanged();
-    return S_OK;
-}
-
-HRESULT STDMETHODCALLTYPE WasapiDeviceEnumerator::OnDefaultDeviceChanged(EDataFlow, ERole, LPCWSTR) {
-    NotifyChanged();
-    return S_OK;
-}
-
-HRESULT STDMETHODCALLTYPE WasapiDeviceEnumerator::OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) {
-    return S_OK;
+    return A2dpSessionResolver::ProbeActiveA2dpSession(enumerator_.Get(), sourceNameHint, outProbe);
 }
 
 } // namespace scam::audio
