@@ -46,13 +46,13 @@ public static class Program
             XamlCheckProcessRequirements();
             WinRT.ComWrappersSupport.InitializeComWrappers();
 
-            Application.Start(_ =>
+            Application.Start(p =>
             {
                 var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
                 SynchronizationContext.SetSynchronizationContext(context);
                 try
                 {
-                    _ = new App();
+                    new App();
                 }
                 catch (Exception ex)
                 {
