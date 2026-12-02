@@ -110,6 +110,8 @@ public sealed record BluetoothDeviceInfo(
             ? "A2DP Sink bereit (lauscht)"
             : (IsConnected ? "Verbunden" : (IsPaired ? "Gekoppelt" : "Verfügbar"));
 
+    public string AddressAndProfileSummary => $"{BluetoothAddress}  ·  {ProfileSummary}";
+
     public string ProfileSummary
     {
         get

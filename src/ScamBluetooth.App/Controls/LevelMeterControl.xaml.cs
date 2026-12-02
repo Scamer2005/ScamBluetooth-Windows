@@ -17,7 +17,13 @@ public sealed partial class LevelMeterControl : UserControl
 
     public static readonly DependencyProperty LabelProperty =
         DependencyProperty.Register(nameof(Label), typeof(string), typeof(LevelMeterControl),
-            new PropertyMetadata("PEGEL", (d, e) => ((LevelMeterControl)d).TitleText.Text = e.NewValue?.ToString() ?? "PEGEL"));
+            new PropertyMetadata("PEGEL", (d, e) =>
+            {
+                if (d is LevelMeterControl control && control.TitleText is not null)
+                {
+                    control.TitleText.Text = e.NewValue?.ToString() ?? "PEGEL";
+                }
+            }));
 
     public string Label
     {

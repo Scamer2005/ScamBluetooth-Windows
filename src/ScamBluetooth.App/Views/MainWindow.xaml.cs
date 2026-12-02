@@ -25,20 +25,27 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
 
         // Dark titlebar & comfortable default size
-        AppWindow.Resize(new SizeInt32(1280, 840));
-        if (AppWindowTitleBar.IsCustomizationSupported())
+        try
         {
-            var tb = AppWindow.TitleBar;
-            tb.BackgroundColor = Color.FromArgb(255, 11, 14, 20);
-            tb.ForegroundColor = Color.FromArgb(255, 241, 245, 249);
-            tb.InactiveBackgroundColor = Color.FromArgb(255, 11, 14, 20);
-            tb.ButtonBackgroundColor = Color.FromArgb(255, 11, 14, 20);
-            tb.ButtonForegroundColor = Color.FromArgb(255, 203, 213, 225);
+            AppWindow.Resize(new SizeInt32(1280, 840));
+            if (AppWindowTitleBar.IsCustomizationSupported())
+            {
+                var tb = AppWindow.TitleBar;
+                tb.BackgroundColor = Color.FromArgb(255, 11, 14, 20);
+                tb.ForegroundColor = Color.FromArgb(255, 241, 245, 249);
+                tb.InactiveBackgroundColor = Color.FromArgb(255, 11, 14, 20);
+                tb.ButtonBackgroundColor = Color.FromArgb(255, 11, 14, 20);
+                tb.ButtonForegroundColor = Color.FromArgb(255, 203, 213, 225);
+            }
+        }
+        catch
+        {
+            // Keep default window frame if AppWindow customization is unavailable
         }
 
         ViewModel.PeaksUpdated += (inL, inR, outL, outR) =>
         {
-            DispatcherQueue.TryEnqueue(() =>
+            DispatcherQueue?.TryEnqueue(() =>
             {
                 InputMeter.UpdatePeaks(inL, inR);
                 OutputMeter.UpdatePeaks(outL, outR);

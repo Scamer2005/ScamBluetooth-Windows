@@ -324,14 +324,14 @@
                                 </Grid>
                                 <TextBlock Text="{x:Bind ViewModel.DriverStatusText, Mode=OneWay}" FontSize="12" Foreground="{StaticResource ScamTextSecondaryBrush}" TextWrapping="Wrap" />
                                 <StackPanel Spacing="4">
-                                    <TextBlock FontSize="12" Foreground="{StaticResource ScamTextPrimaryBrush}">
-                                        <Run Text="ScamBluetooth Input: " FontWeight="SemiBold" />
-                                        <Run Text="{x:Bind ViewModel.ScamInputStatus, Mode=OneWay}" />
-                                    </TextBlock>
-                                    <TextBlock FontSize="12" Foreground="{StaticResource ScamTextPrimaryBrush}">
-                                        <Run Text="ScamBluetooth Output: " FontWeight="SemiBold" />
-                                        <Run Text="{x:Bind ViewModel.ScamOutputStatus, Mode=OneWay}" />
-                                    </TextBlock>
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock Text="ScamBluetooth Input:" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                        <TextBlock Text="{x:Bind ViewModel.ScamInputStatus, Mode=OneWay}" FontSize="12" Foreground="{StaticResource ScamTextPrimaryBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock Text="ScamBluetooth Output:" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
+                                        <TextBlock Text="{x:Bind ViewModel.ScamOutputStatus, Mode=OneWay}" FontSize="12" Foreground="{StaticResource ScamTextPrimaryBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -359,11 +359,10 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Spacing="4">
                                             <TextBlock Text="{x:Bind Name}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
-                                            <TextBlock FontFamily="{StaticResource ScamMonoFont}" FontSize="12" Foreground="{StaticResource ScamTextSecondaryBrush}">
-                                                <Run Text="{x:Bind BluetoothAddress}" />
-                                                <Run Text="  ·  " />
-                                                <Run Text="{x:Bind ProfileSummary}" />
-                                            </TextBlock>
+                                            <TextBlock Text="{x:Bind AddressAndProfileSummary}"
+                                                       FontFamily="{StaticResource ScamMonoFont}"
+                                                       FontSize="12"
+                                                       Foreground="{StaticResource ScamTextSecondaryBrush}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                             <TextBlock Text="{x:Bind A2dpStatusBadge}" Foreground="{StaticResource ScamAccentBlueHoverBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -418,7 +417,7 @@
                         <StackPanel Spacing="16">
                             <StackPanel Spacing="6">
                                 <TextBlock Text="Buffer-Größe (Frames)" FontWeight="SemiBold" Foreground="{StaticResource ScamTextPrimaryBrush}" />
-                                <Slider Minimum="64" Maximum="2048" StepFrequency="64" Value="{x:Bind ViewModel.BufferFrames, Mode=TwoWay}" />
+                                <Slider Minimum="64" Maximum="2048" StepFrequency="64" Value="{x:Bind ViewModel.BufferFramesDouble, Mode=TwoWay}" />
                                 <TextBlock Text="{x:Bind ViewModel.BufferFrames, Mode=OneWay}" FontFamily="{StaticResource ScamMonoFont}" Foreground="{StaticResource ScamAccentBlueHoverBrush}" />
                             </StackPanel>
 

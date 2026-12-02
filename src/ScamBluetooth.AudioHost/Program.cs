@@ -116,6 +116,9 @@ internal static class Program
     private static extern IntPtr FindWindowW(string? lpClassName, string? lpWindowName);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -126,7 +129,7 @@ internal static class Program
         try
         {
             var existingHwnd = FindWindowW(null, "ScamBluetooth — Audio Bridge & Bluetooth Redirector");
-            if (existingHwnd != IntPtr.Zero)
+            if (existingHwnd != IntPtr.Zero && IsWindowVisible(existingHwnd))
             {
                 ShowWindow(existingHwnd, 9); // SW_RESTORE
                 SetForegroundWindow(existingHwnd);
@@ -135,14 +138,47 @@ internal static class Program
 
             var hostDir = AppContext.BaseDirectory;
             var uiExe = Path.Combine(hostDir, "ScamBluetooth.App.exe");
+            if (!File.Exists(uiExe))
+            {
+                var siblingUiExe = Path.GetFullPath(Path.Combine(hostDir, "..", "App", "ScamBluetooth.App.exe"));
+                if (File.Exists(siblingUiExe))
+                {
+                    uiExe = siblingUiExe;
+                }
+            }
+
             if (File.Exists(uiExe))
             {
-                Process.Start(new ProcessStartInfo(uiExe) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(uiExe)
+                {
+                    WorkingDirectory = Path.GetDirectoryName(uiExe) ?? hostDir,
+                    UseShellExecute = true
+                });
+            }
+            else
+            {
+                LogHostNote($"UI executable not found at '{uiExe}'.");
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore launch failures
+            LogHostNote($"LaunchWinUiApp failed: {ex}");
         }
+    }
+
+    private static void LogHostNote(string message)
+    {
+        try
+        {
+            var logDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ScamBluetooth",
+                "Logs");
+            Directory.CreateDirectory(logDir);
+            File.AppendAllText(
+                Path.Combine(logDir, "audiohost-startup.log"),
+                $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+        }
+        catch { }
     }
 }

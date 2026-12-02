@@ -195,7 +195,22 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public uint BufferFrames
     {
         get => _settings.BufferFrames;
-        set { if (_settings.BufferFrames != value) { _settings.BufferFrames = value; OnPropertyChanged(); _ = PushSettingsAsync(); } }
+        set
+        {
+            if (_settings.BufferFrames != value)
+            {
+                _settings.BufferFrames = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(BufferFramesDouble));
+                _ = PushSettingsAsync();
+            }
+        }
+    }
+
+    public double BufferFramesDouble
+    {
+        get => BufferFrames;
+        set => BufferFrames = (uint)Math.Clamp(Math.Round(value), 64, 2048);
     }
 
     public uint PreferredSampleRate
