@@ -181,10 +181,12 @@ public sealed class A2dpSinkHost : IDisposable
 
             _lastError = openResult.Status switch
             {
-                AudioPlaybackConnectionOpenResultStatus.RequestDeniedBySystem =>
+                AudioPlaybackConnectionOpenResultStatus.DeniedBySystem =>
                     $"A2DP-Verbindung durch Windows abgelehnt ({entry.DeviceName}). Möglicherweise sendet das Gerät derzeit kein A2DP oder ist belegt.",
-                AudioPlaybackConnectionOpenResultStatus.RequestDeniedByUser =>
-                    $"A2DP-Verbindung für {entry.DeviceName} wurde abgelehnt.",
+                AudioPlaybackConnectionOpenResultStatus.RequestTimedOut =>
+                    $"Zeitüberschreitung beim Öffnen der A2DP-Verbindung zu {entry.DeviceName}. Ist Bluetooth auf dem Quellgerät aktiv?",
+                AudioPlaybackConnectionOpenResultStatus.UnknownFailure when openResult.ExtendedError is not null =>
+                    $"A2DP-Sink-Verbindung fehlgeschlagen: {openResult.ExtendedError.Message}",
                 _ => $"A2DP-Sink-Verbindung fehlgeschlagen: {openResult.Status}"
             };
             StateChanged?.Invoke();
