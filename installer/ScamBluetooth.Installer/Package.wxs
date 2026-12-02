@@ -35,6 +35,7 @@
       <!-- Harvest all WinUI 3, WindowsAppSDK & .NET 8 runtime dependencies -->
       <Files Include="$(var.PublishAppDir)**">
         <Exclude Files="$(var.PublishAppDir)ScamBluetooth.App.exe" />
+        <Exclude Files="$(var.PublishAppDir)ScamBluetooth.DriverSetup.exe" />
         <Exclude Files="$(var.PublishAppDir)**\*.pdb" />
       </Files>
 
